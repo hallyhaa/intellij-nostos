@@ -1,8 +1,10 @@
 package org.babelserver.intellijnostos
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import org.babelserver.intellijnostos.lsp.messageText
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.MarkupContent
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 
@@ -56,10 +58,24 @@ class NostosExternalAnnotatorTest : BasePlatformTestCase() {
         val result = NostosDiagnosticsCache.getInstance(project).cache[uri]
         assertNotNull(result)
         assertEquals(1, result!!.size)
-        assertEquals("test error", result[0].message)
+        assertEquals("test error", result[0].messageText)
         assertEquals(DiagnosticSeverity.Error, result[0].severity)
 
         NostosDiagnosticsCache.getInstance(project).cache.remove(uri)
+    }
+
+    // ==================== Diagnostic message ====================
+
+    fun testMessageTextFromMarkupContent() {
+        val diag = Diagnostic().apply {
+            range = Range(Position(0, 0), Position(0, 5))
+            setMessage(MarkupContent("markdown", "unknown function `foo`"))
+        }
+        assertEquals("unknown function `foo`", diag.messageText)
+    }
+
+    fun testMessageTextMissing() {
+        assertNull(Diagnostic().messageText)
     }
 
     // ==================== doAnnotate with diagnostics ====================
@@ -78,7 +94,7 @@ class NostosExternalAnnotatorTest : BasePlatformTestCase() {
 
         val result = annotator.doAnnotate(info)
         assertEquals(1, result.size)
-        assertEquals("some error", result[0].message)
+        assertEquals("some error", result[0].messageText)
         assertEquals(DiagnosticSeverity.Error, result[0].severity)
 
         NostosDiagnosticsCache.getInstance(project).cache.remove(info.fileUri)
@@ -98,7 +114,7 @@ class NostosExternalAnnotatorTest : BasePlatformTestCase() {
 
         val result = annotator.doAnnotate(info)
         assertEquals(1, result.size)
-        assertEquals("division by zero", result[0].message)
+        assertEquals("division by zero", result[0].messageText)
         assertEquals(DiagnosticSeverity.Warning, result[0].severity)
 
         NostosDiagnosticsCache.getInstance(project).cache.remove(info.fileUri)
@@ -118,8 +134,8 @@ class NostosExternalAnnotatorTest : BasePlatformTestCase() {
 
         val result = annotator.doAnnotate(info)
         assertEquals(2, result.size)
-        assertEquals("error 1", result[0].message)
-        assertEquals("error 2", result[1].message)
+        assertEquals("error 1", result[0].messageText)
+        assertEquals("error 2", result[1].messageText)
 
         NostosDiagnosticsCache.getInstance(project).cache.remove(info.fileUri)
     }

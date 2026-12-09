@@ -31,7 +31,7 @@ class NostosLspClient(private val project: Project) : LanguageClient {
         if (log.isDebugEnabled) {
             log.debug("Received ${diagnostics.diagnostics.size} diagnostics for ${diagnostics.uri}")
             for (d in diagnostics.diagnostics) {
-                log.debug("  [${d.severity}] ${d.range.start.line}:${d.range.start.character}-${d.range.end.line}:${d.range.end.character} ${d.message}")
+                log.debug("  [${d.severity}] ${d.range.start.line}:${d.range.start.character}-${d.range.end.line}:${d.range.end.character} ${d.messageText}")
             }
         }
         diagnosticsHandler?.invoke(diagnostics)

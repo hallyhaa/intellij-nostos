@@ -3,11 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.jvm") version "2.4.10" // https://plugins.gradle.org/plugin/org.jetbrains.kotlin.jvm
 
     // https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin.html#usage
-    id("org.jetbrains.intellij.platform") version "2.18.1" // https://plugins.gradle.org/plugin/org.jetbrains.intellij.platform
-    id("org.jetbrains.intellij.platform.grammarkit") version "2.18.1" // https://plugins.gradle.org/plugin/org.jetbrains.intellij.platform.grammarkit
+    id("org.jetbrains.intellij.platform") version "2.20.1" // https://plugins.gradle.org/plugin/org.jetbrains.intellij.platform
+    id("org.jetbrains.intellij.platform.grammarkit") version "2.20.1" // https://plugins.gradle.org/plugin/org.jetbrains.intellij.platform.grammarkit
 
-    id("org.jetbrains.kotlinx.kover") version "0.9.9" // https://central.sonatype.com/artifact/org.jetbrains.kotlinx/kover-gradle-plugin/versions
-    id("org.babelserver.gradle.test-logger") version "2.1.0" // https://plugins.gradle.org/plugin/org.babelserver.gradle.test-logger
+    id("org.jetbrains.kotlinx.kover") version "0.9.11" // https://central.sonatype.com/artifact/org.jetbrains.kotlinx/kover-gradle-plugin/versions
+    id("org.babelserver.gradle.test-logger") version "3.0.0" // https://plugins.gradle.org/plugin/org.babelserver.gradle.test-logger
 }
 
 group = providers.gradleProperty("pluginGroup").get()
@@ -23,6 +23,9 @@ repositories {
 dependencies {
     intellijPlatform {
         intellijIdeaUltimate(providers.gradleProperty("platformVersion").get())
+        // StructureViewComponent (used by CodeInsightTestFixture.testStructureView)
+        // moved out of the core platform into this bundled plugin in 2026.3.
+        bundledPlugin("com.intellij.structureView")
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
     }
 
@@ -51,9 +54,9 @@ intellijPlatform {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
         ideaVersion {
-            // 253: DaemonCodeAnalyzer.restart(Object) — the non-deprecated restart
-            // overload we call in NostosLspStartupActivity — was introduced in 2025.3.
-            sinceBuild = "253"
+            // 263: the bundled lsp4j changed Diagnostic.getMessage() from String to
+            // Either<String, MarkupContent>, which is binary incompatible with older IDEs.
+            sinceBuild = "263"
         }
     }
     signing {
@@ -100,7 +103,15 @@ tasks.test {
     // intellij-platform-gradle-plugin 2.18, the test runtime loads all
     // bundled plugins, and the Vue plugin's LSP provider fails its
     // static init in headless tests, making every test that touches VFS fail.
-    systemProperty("idea.load.plugins.id", "org.babelserver.intellijnostos")
+    //
+    // The list also names two parts of the platform that became separate bundled
+    // plugins in 2026.3. The core plugin has a module that needs the VCS one, so
+    // without it the test IDE refuses to load us, and the structure view tests
+    // need the other.
+    systemProperty(
+        "idea.load.plugins.id",
+        "org.babelserver.intellijnostos,com.intellij.platform.vcs,com.intellij.structureView",
+    )
 }
 
 kover {

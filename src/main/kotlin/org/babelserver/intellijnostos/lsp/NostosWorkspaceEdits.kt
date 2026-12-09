@@ -44,7 +44,9 @@ internal object NostosWorkspaceEdits {
                     for (entry in documentChanges) {
                         if (entry.isLeft) {
                             val textDocEdit = entry.left
-                            val edits = textDocEdit.edits ?: continue
+                            // Snippet edits (the right side) are only sent to clients that
+                            // advertise snippetEditSupport, which we do not.
+                            val edits = textDocEdit.edits?.mapNotNull { it.left } ?: continue
                             if (applyEditsToFile(project, textDocEdit.textDocument.uri, edits)) applied = true
                         }
                         // Resource operations (create/rename/delete files) are out of scope.
