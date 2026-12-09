@@ -12,6 +12,7 @@ import com.intellij.psi.PsiFile
 import org.babelserver.intellijnostos.lsp.NostosCodeActionQuickFix
 import org.babelserver.intellijnostos.lsp.NostosLspServerManager
 import org.babelserver.intellijnostos.lsp.NostosLspUri
+import org.babelserver.intellijnostos.lsp.messageText
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import java.util.concurrent.ConcurrentHashMap
@@ -45,7 +46,7 @@ class NostosExternalAnnotator : ExternalAnnotator<NostosExternalAnnotator.Info, 
         // The server offers an "Add missing import" code action for unknown
         // function/variable diagnostics. Gate the quick-fix on that message
         // shape so we don't attach a (request-issuing) fix to every diagnostic.
-        val msg = diag.message?.lowercase() ?: return false
+        val msg = diag.messageText?.lowercase() ?: return false
         return ("unknown function" in msg || "unknown variable" in msg)
     }
 
@@ -78,7 +79,7 @@ class NostosExternalAnnotator : ExternalAnnotator<NostosExternalAnnotator.Info, 
                 else -> HighlightSeverity.WARNING
             }
 
-            val builder = holder.newAnnotation(severity, diag.message).range(range)
+            val builder = holder.newAnnotation(severity, diag.messageText ?: continue).range(range)
             if (hasFixableCodeAction(diag)) {
                 builder.withFix(NostosCodeActionQuickFix(uri, diag))
             }

@@ -16,9 +16,8 @@ class NostosSyntaxHighlighter : SyntaxHighlighterBase() {
 
     override fun getHighlightingLexer(): Lexer = NostosLexerAdapter()
 
-    override fun getTokenHighlights(tokenType: IElementType?): Array<TextAttributesKey> =
+    override fun getTokenHighlights(tokenType: IElementType): Array<TextAttributesKey> =
         when {
-            tokenType == null -> EMPTY_KEYS
             KEYWORD_TOKENS.contains(tokenType) -> KEYWORD_KEYS
             tokenType == NostosTypes.COMMENT || tokenType == NostosTypes.BLOCK_COMMENT -> COMMENT_KEYS
             tokenType == NostosTypes.STRING -> STRING_KEYS
