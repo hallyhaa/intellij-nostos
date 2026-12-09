@@ -6,8 +6,8 @@ plugins {
     id("org.jetbrains.intellij.platform") version "2.20.1" // https://plugins.gradle.org/plugin/org.jetbrains.intellij.platform
     id("org.jetbrains.intellij.platform.grammarkit") version "2.20.1" // https://plugins.gradle.org/plugin/org.jetbrains.intellij.platform.grammarkit
 
-    id("org.jetbrains.kotlinx.kover") version "0.9.9" // https://central.sonatype.com/artifact/org.jetbrains.kotlinx/kover-gradle-plugin/versions
-    id("org.babelserver.gradle.test-logger") version "2.1.0" // https://plugins.gradle.org/plugin/org.babelserver.gradle.test-logger
+    id("org.jetbrains.kotlinx.kover") version "0.9.11" // https://central.sonatype.com/artifact/org.jetbrains.kotlinx/kover-gradle-plugin/versions
+    id("org.babelserver.gradle.test-logger") version "3.0.0" // https://plugins.gradle.org/plugin/org.babelserver.gradle.test-logger
 }
 
 group = providers.gradleProperty("pluginGroup").get()
