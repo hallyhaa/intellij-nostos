@@ -33,6 +33,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileCreateEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
+import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
 import com.intellij.util.Alarm
 import com.intellij.util.concurrency.AppExecutorUtil
 import org.babelserver.intellijnostos.NostosDiagnosticsCache
@@ -42,6 +43,7 @@ import org.babelserver.intellijnostos.settings.NostosSettingsConfigurable
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.launch.LSPLauncher
 import org.eclipse.lsp4j.services.LanguageServer
+import org.jetbrains.annotations.TestOnly
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
@@ -105,7 +107,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     private val isRunning: Boolean get() = state == State.RUNNING
     private val server: LanguageServer? get() = session?.server
 
-    private val openFiles: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val openFiles = NostosOpenFiles()
 
     /**
      * Whether the server negotiated incremental document sync at initialise.
@@ -199,6 +201,14 @@ class NostosLspServerManager(private val project: Project) : Disposable {
                 recoverFromCrash(attempt, "nostos-lsp failed to start", e)
             }
         }
+    }
+
+    /** Puts an already running [process] into service as the language server, rooted at [rootDir]. */
+    @TestOnly
+    internal fun startWith(process: Process, rootDir: String) {
+        val attempt = synchronized(lock) { beginStart() }
+        lastLspRoot = rootDir
+        connect(attempt, process, rootDir)
     }
 
     private fun defaultLspRoot(): String? {
@@ -412,41 +422,52 @@ class NostosLspServerManager(private val project: Project) : Disposable {
 
         // Report on-disk changes to .nos files that are not open in an editor.
         // Editors are covered by didChange above; this catches external edits,
-        // VCS operations, and changes to files the user never opened.
+        // VCS operations, and changes to files the user never opened. An open
+        // file that changes path is closed under the old URI and reopened under
+        // the new one, since a document cannot change URI in LSP.
         val appConnection = ApplicationManager.getApplication().messageBus.connect(disposable)
         appConnection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) {
                 if (!isRunning) return
-                val fileEvents = events.mapNotNull { it.toWatchedFileEvent() }
+                val relocated = closeRelocatedFiles()
+                val fileEvents = (relocated + events.flatMap(::pathChanges))
+                    .distinct()
+                    .mapNotNull { (path, type) -> watchedFileEvent(path, type) }
                 if (fileEvents.isNotEmpty()) {
                     server?.workspaceService?.didChangeWatchedFiles(DidChangeWatchedFilesParams(fileEvents))
                 }
+                if (relocated.isNotEmpty()) notifyOpenFiles()
             }
         })
     }
 
     /**
-     * Maps a VFS event for a .nos file to an LSP [FileEvent], or null when the
-     * event is irrelevant (not a .nos file, outside this project's workspace
-     * root, or a file already tracked as open and therefore handled by
-     * didChange).
+     * Closes every open file whose path has changed, and returns the path
+     * changes this amounts to. Also covers files below a renamed or moved
+     * directory, for which the VFS only reports the directory.
+     */
+    private fun closeRelocatedFiles(): List<Pair<String, FileChangeType>> =
+        openFiles.relocated().flatMap { file ->
+            val oldPath = openFiles.pathOf(file) ?: return@flatMap emptyList()
+            didClose(file)
+            NostosDiagnosticsCache.getInstance(project).cache.remove(NostosLspUri.of(oldPath))
+            listOf(oldPath to FileChangeType.Deleted, file.path to FileChangeType.Created)
+        }
+
+    /**
+     * Builds the LSP [FileEvent] for a change to [path], or null when it is
+     * irrelevant (not a .nos file, outside this project's workspace root, or a
+     * file already tracked as open and therefore handled by didChange).
      *
      * The VFS_CHANGES listener is application-wide, so without the root check a
      * project's server would be told about .nos changes in every other open
      * project too.
      */
-    private fun VFileEvent.toWatchedFileEvent(): FileEvent? {
+    private fun watchedFileEvent(path: String, type: FileChangeType): FileEvent? {
         if (!path.endsWith(".nos")) return null
         if (!isUnderWorkspaceRoot(path)) return null
-        val uri = NostosLspUri.of(path)
-        if (uri in openFiles) return null
-        val type = when (this) {
-            is VFileCreateEvent, is VFileCopyEvent -> FileChangeType.Created
-            is VFileDeleteEvent -> FileChangeType.Deleted
-            is VFileContentChangeEvent, is VFileMoveEvent -> FileChangeType.Changed
-            else -> return null
-        }
-        return FileEvent(uri, type)
+        if (openFiles.containsPath(path)) return null
+        return FileEvent(NostosLspUri.of(path), type)
     }
 
     /** True when [filePath] lives inside the workspace root handed to nostos-lsp. */
@@ -465,17 +486,17 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     }
 
     fun didOpen(file: VirtualFile) {
-        val uri = file.toUri()
-        if (!isRunning || uri in openFiles) return
+        if (!isRunning || file in openFiles) return
         // One read action for all of it: no edit can slip in between reading
         // the text and marking the file open. Edits recorded before this point
         // are already part of the text and must not be sent again.
         ApplicationManager.getApplication().runReadAction {
-            // Without a document the URI must stay out of openFiles, or a later
+            // Without a document the file must stay out of openFiles, or a later
             // didChange/didClose would be sent for a document the server never
             // received a didOpen for.
             val text = FileDocumentManager.getInstance().getDocument(file)?.text
-            if (text != null && openFiles.add(uri)) {
+            if (text != null && openFiles.add(file)) {
+                val uri = file.toUri()
                 pendingFullText.remove(file)
                 pendingIncremental.remove(file)
                 documentVersions[uri] = 1
@@ -487,8 +508,8 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     }
 
     fun didClose(file: VirtualFile) {
-        val uri = file.toUri()
-        if (!isRunning || !openFiles.remove(uri)) return
+        if (!isRunning) return
+        val uri = NostosLspUri.of(openFiles.remove(file) ?: return)
         documentVersions.remove(uri)
         pendingFullText.remove(file)
         pendingIncremental.remove(file)
@@ -565,8 +586,8 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     }
 
     private fun sendDidChange(file: VirtualFile, changes: List<TextDocumentContentChangeEvent>) {
-        val uri = file.toUri()
-        if (!isRunning || uri !in openFiles) return
+        if (!isRunning) return
+        val uri = NostosLspUri.of(openFiles.pathOf(file) ?: return)
         // Per-document monotonic version: LSP wants the version to increase per
         // URI, not across all files from one shared counter.
         val nextVersion = documentVersions.merge(uri, 1) { old, _ -> old + 1 } ?: 1
@@ -793,6 +814,22 @@ class NostosLspServerManager(private val project: Project) : Disposable {
         internal fun parseNostosVersion(versionOutput: String): Version? {
             val numPart = VERSION_PATTERN.find(versionOutput)?.value ?: return null
             return Version.parseVersion(numPart)
+        }
+
+        /** The file changes a VFS event amounts to, as paths. A rename or move is a deletion and a creation. */
+        internal fun pathChanges(event: VFileEvent): List<Pair<String, FileChangeType>> = when (event) {
+            is VFileCreateEvent, is VFileCopyEvent -> listOf(event.path to FileChangeType.Created)
+            is VFileDeleteEvent -> listOf(event.path to FileChangeType.Deleted)
+            is VFileContentChangeEvent -> listOf(event.path to FileChangeType.Changed)
+            is VFileMoveEvent ->
+                listOf(event.oldPath to FileChangeType.Deleted, event.newPath to FileChangeType.Created)
+            is VFilePropertyChangeEvent ->
+                if (event.isRename) {
+                    listOf(event.oldPath to FileChangeType.Deleted, event.newPath to FileChangeType.Created)
+                } else {
+                    emptyList()
+                }
+            else -> emptyList()
         }
 
         fun getInstance(project: Project): NostosLspServerManager =
