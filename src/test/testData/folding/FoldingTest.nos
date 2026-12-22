@@ -23,6 +23,10 @@ last_destination(move) = <fold text='{...}'>{
 type Person = <fold text='{...}'>{ name: String,
   age: Int }</fold>
 
+trait Printable<fold text='...end'>
+    show(self) -> String
+end</fold>
+
 Person: Printable<fold text='...end'>
     show(self) -> String = self.name
 end</fold>
@@ -51,3 +55,18 @@ tags = <fold text='#{...}'>#{
   "a",
   "b"
 }</fold>
+
+ages = <fold text='%{...}'>%{
+  "Ann": 31,
+  "Bob": 42
+}</fold>
+
+poem = <fold text='"..."'>"Roses are red,
+violets are blue"</fold>
+
+type Shape = Dot | Circle <fold text='{...}'>{ radius: Float,
+  filled: Bool }</fold>
+
+module Helpers<fold text='...end'>
+    double(n: Int) -> Int = n * 2
+end</fold>

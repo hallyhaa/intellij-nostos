@@ -41,6 +41,9 @@ class NostosFoldingBuilder : FoldingBuilderEx(), DumbAware {
             type == NostosTypes.MODULE_DECL -> {
                 foldEndDelimited(node, document, descriptors)
             }
+            type == NostosTypes.TRAIT_DECL -> {
+                foldEndDelimited(node, document, descriptors)
+            }
             type == NostosTypes.IMPL_DECL -> {
                 foldEndDelimited(node, document, descriptors)
             }
@@ -186,7 +189,7 @@ class NostosFoldingBuilder : FoldingBuilderEx(), DumbAware {
             NostosTypes.MAP_EXPR, NostosTypes.MAP_PATTERN -> "%{...}"
             NostosTypes.SET_EXPR, NostosTypes.SET_PATTERN -> "#{...}"
             NostosTypes.LIST_EXPR, NostosTypes.LIST_PATTERN -> "[...]"
-            NostosTypes.MODULE_DECL, NostosTypes.IMPL_DECL -> "...end"
+            NostosTypes.MODULE_DECL, NostosTypes.TRAIT_DECL, NostosTypes.IMPL_DECL -> "...end"
             else -> "{...}"
         }
     }
