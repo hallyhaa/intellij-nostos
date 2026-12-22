@@ -17,6 +17,8 @@
         <li>Nostos REPL tool window: evaluate expressions in the running live system</li>
         <li>Module cache: Build/Clear Module Cache in Tools | Nostos and
             a "Clear Nostos module caches" option in File | Invalidate Caches</li>
+        <li>Plugin errors and UI freezes are now reported through JetBrains Marketplace
+            instead of GitHub issues</li>
     </ul>
     <p><i>Fixes</i></p>
     <ul>
@@ -161,7 +163,7 @@
             nameKey="inlay.nostos.types.name"
             descriptionKey="inlay.nostos.types.description"/>
         <errorHandler
-            implementation="org.babelserver.intellijnostos.NostosErrorReportSubmitter"/>
+            implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>
         <!--suppress PluginXmlI18n -->
         <notificationGroup id="Nostos" displayType="BALLOON"/>
         <postStartupActivity
