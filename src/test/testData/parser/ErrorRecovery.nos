@@ -1,5 +1,5 @@
-fn good(x) = x + 1
+good(x) = x + 1
 
-fn bad( = @@@
+bad( = @@@
 
-fn also_good(y) = y * 2
+also_good(y) = y * 2

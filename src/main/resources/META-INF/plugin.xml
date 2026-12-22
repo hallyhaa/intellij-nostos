@@ -136,6 +136,9 @@
         <runLineMarkerContributor
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.run.NostosRunLineMarkerContributor"/>
+        <annotator
+            language="Nostos"
+            implementationClass="org.babelserver.intellijnostos.NostosLiteralInterpolationAnnotator"/>
         <externalAnnotator
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosExternalAnnotator"/>

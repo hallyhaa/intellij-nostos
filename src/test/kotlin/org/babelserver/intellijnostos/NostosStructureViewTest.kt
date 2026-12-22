@@ -15,14 +15,13 @@ class NostosStructureViewTest : BasePlatformTestCase() {
 
             assertContainsOrdered(
                 texts,
-                "import Std.List",
-                "use Http.Server",
+                "use Http",
                 "module Helpers",
                 "type Colour",
                 "type Person",
                 "reactive Counter",
                 "trait Printable",
-                "impl Printable for Person",
+                "Person: Printable",
                 "add(x, y)",
                 "last_destination(move)",
                 "template page(title)",
@@ -31,6 +30,7 @@ class NostosStructureViewTest : BasePlatformTestCase() {
                 "mvar count",
                 "const MAX",
                 "test \"addition\"",
+                "limit",
             )
         }
     }
@@ -81,7 +81,7 @@ class NostosStructureViewTest : BasePlatformTestCase() {
             val children = root.children.map { it as NostosStructureViewElement }
             val childMap = children.associateBy { it.presentation.presentableText }
 
-            val implChildren = childMap["impl Printable for Person"]!!.children
+            val implChildren = childMap["Person: Printable"]!!.children
                 .map { (it as NostosStructureViewElement).presentation.presentableText }
             assertContainsOrdered(implChildren, "show(self)")
         }

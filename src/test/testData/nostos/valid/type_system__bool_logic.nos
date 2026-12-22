@@ -1,0 +1,9 @@
+# expect: true
+# Bool logic with typed bindings
+
+main() = {
+    a: Bool = true
+    b: Bool = false
+    result: Bool = a && !b
+    result
+}

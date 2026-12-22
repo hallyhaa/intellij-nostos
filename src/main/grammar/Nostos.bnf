@@ -16,8 +16,8 @@
   parserUtilClass="org.babelserver.intellijnostos.parser.NostosParserUtil"
 
   // Named element mixin for declarations that define names
-  implements("fn_decl|bare_fn_decl|extern_decl|template_decl|fn_signature|type_decl|trait_decl|reactive_decl|module_decl|var_decl|mvar_decl|const_decl|param|bare_param|type_variant")="org.babelserver.intellijnostos.psi.NostosNamedElement"
-  mixin("fn_decl|bare_fn_decl|extern_decl|template_decl|fn_signature|type_decl|trait_decl|reactive_decl|module_decl|var_decl|mvar_decl|const_decl|param|bare_param|type_variant")="org.babelserver.intellijnostos.psi.impl.NostosNamedElementImpl"
+  implements("fn_decl|extern_decl|template_decl|fn_signature|type_decl|trait_decl|reactive_decl|module_decl|var_decl|mvar_decl|const_decl|binding_decl|param|type_variant")="org.babelserver.intellijnostos.psi.NostosNamedElement"
+  mixin("fn_decl|extern_decl|template_decl|fn_signature|type_decl|trait_decl|reactive_decl|module_decl|var_decl|mvar_decl|const_decl|binding_decl|param|type_variant")="org.babelserver.intellijnostos.psi.impl.NostosNamedElementImpl"
 
   // Reference mixins for usage sites
   mixin("ref_expr")="org.babelserver.intellijnostos.psi.impl.NostosRefExprMixin"
@@ -25,12 +25,10 @@
 
   tokens=[
     // Keywords
-    FN='fn'
     IF='if'
     THEN='then'
     ELSE='else'
     MATCH='match'
-    WITH='with'
     TYPE_KW='type'
     TRAIT='trait'
     END='end'
@@ -44,7 +42,6 @@
     CONST='const'
     FOR='for'
     TO='to'
-    IN='in'
     WHILE='while'
     DO='do'
     BREAK='break'
@@ -58,23 +55,19 @@
     TRY='try'
     CATCH='catch'
     FINALLY='finally'
-    THROW='throw'
     PANIC='panic'
     WHEN='when'
+    NOT='not'
     TRUE='true'
     FALSE='false'
     SELF='self'
     SELF_TYPE='Self'
     REACTIVE='reactive'
-    DERIVING='deriving'
-    WHERE='where'
-    FORALL='forall'
     EXTERN='extern'
     TEST='test'
     QUOTE='quote'
     FROM='from'
     AS='as'
-    IMPL='impl'
     TEMPLATE='template'
 
     // Single-char operators
@@ -118,6 +111,7 @@
     MINUS_EQ='-='
     STAR_EQ='*='
     SLASH_EQ='/='
+    DOT_DOT_EQ='..='
     DOT_DOT='..'
 
     // Special compound tokens
@@ -147,283 +141,356 @@
   ]
 }
 
+// This grammar mirrors the parser in the nostos repository
+// (crates/syntax/src/parser.rs), and accepts and rejects the same files.
+//
+// Line breaks are significant in Nostos. Three helpers deal with them:
+//   <<sameLine>>    fails after a line break, so the construct ends there. A call,
+//                   an index or a binary operator must start on the line where its
+//                   left operand ends, unless it is '.' or '|>'.
+//   <<noBreak>>     reports a line break that is not allowed, but parses on, so
+//                   that the structure survives the mistake.
+//   <<oneLine x>>   does the same for line breaks anywhere inside x.
+// <<extraComma>> does it for a trailing comma that is not allowed.
+
 // ===== File =====
 
-nostosFile ::= item*
+nostosFile ::= (item | <<recoverTopLevel>>)*
 
 private item ::= module_decl
-               | import_decl
                | type_decl
-               | fn_decl
-               | bare_fn_decl
-               | trait_decl
-               | impl_decl
-               | colon_impl_decl
-               | use_decl
-               | test_decl
-               | extern_decl
-               | template_decl
                | reactive_decl
-               | var_decl
+               | trait_decl
                | mvar_decl
                | const_decl
-               | expr
-               {recoverWhile=item_recover}
-
-// Recovery: stop at tokens that can start a new item (keywords, identifiers, EOF)
-private item_recover ::= !(END | FN | IF | TYPE_KW | TRAIT | USE | TEST | EXTERN | VAR | MVAR | CONST | MODULE_KW | PUB | PRIVATE | MATCH | FOR | WHILE | TRY | IMPORT | IMPL | TEMPLATE | REACTIVE | AT | IDENTIFIER | FUNCTION_NAME | TYPE_NAME | NUMBER | STRING | LPAREN | LBRACKET | LBRACE | MINUS | BANG | TILDE | BACKSLASH | RETURN | THROW | BREAK | CONTINUE | SPAWN | SPAWN_LINK | SPAWN_MONITOR | RECEIVE | QUOTE | TRUE | FALSE | <<eof>>)
+               | impl_decl
+               | test_decl
+               | extern_decl
+               | use_decl
+               | template_decl
+               | fn_decl
+               | top_level_var_decl
+               | binding_decl
+               | <<lineStart>> <<topLevelStatement statement>> <<statementEnd>>
 
 // ===== Identifier helpers =====
 
-private ident ::= IDENTIFIER | FUNCTION_NAME | SELF
-private any_ident ::= IDENTIFIER | FUNCTION_NAME | TYPE_NAME | SELF
+// 'to', 'from' and 'panic' are keywords only in their own constructs.
+private ident ::= IDENTIFIER | FUNCTION_NAME | SELF | TO | FROM | PANIC
+private type_ident ::= TYPE_NAME | SELF_TYPE
+// Unlike ident, this does not include 'panic'.
+private any_ident ::= IDENTIFIER | FUNCTION_NAME | SELF | TO | FROM | type_ident
 
 // ===== Top-level declarations =====
 
-module_decl ::= MODULE_KW TYPE_NAME [module_body END] {pin='MODULE_KW'}
-private module_body ::= item*
+// A value in a declaration may start on a new line, but not with a sign.
+private value ::= [&sign <<noBreak>>] expr
+private sign ::= '-' | '!' | NOT | '~'
 
-visibility ::= PUB | PRIVATE
+visibility ::= PUB
+private modifier ::= visibility <<noBreak>>
 
-annotation ::= '@' any_ident ['(' arg_list? ')']
+annotation ::= '@' <<noBreak>> ident [<<sameLine>> '(' [value (<<noBreak>> ',' value)*] <<noBreak>> ')']
 
-fn_decl ::= annotation* visibility? FN ident '(' param_list? ')' [(':' | '->') type_ref] '=' expr {pin='FN'}
+module_decl ::= modifier? MODULE_KW <<noBreak>> type_ident module_body END {pin='MODULE_KW'}
+private module_body ::= (!END (item | <<recoverModuleLine>>))*
 
-// Keyword-less function/value definition: [pub] name[(params)] [-> Type] = expr
-bare_fn_decl ::= annotation* visibility? ident ['(' bare_param_list? ')'] ['->' type_ref] '=' expr
+fn_decl ::= annotation* modifier? ident <<noBreak>> fn_header_rest '=' expr
+private fn_header_rest ::= [type_params <<noBreak>>] params [<<noBreak>> WHEN <<functionGuard value>>] [return_type]
+private params ::= '(' <<noBreak>> param_list? <<noBreak>> ')'
+private guard ::= WHEN <<parseGuardExpr>>
+private return_type ::= <<noBreak>> '->' <<oneLineType>>
 
-bare_param_list ::= bare_param (',' bare_param)*
-bare_param ::= pattern [':' type_ref] ['=' expr]
+param_list ::= param (<<noBreak>> ',' <<noBreak>> param)* <<extraComma>>
+param ::= <<oneLinePattern>> [<<noBreak>> ':' <<oneLineType>>] [<<noBreak>> '=' value]
 
-param ::= ident [':' type_ref] ['=' expr]
-param_list ::= param (',' param)*
+template_decl ::= modifier? TEMPLATE <<noBreak>> ident <<noBreak>> fn_header_rest <<assignedValue expr>> {pin='TEMPLATE'}
 
-type_decl ::= annotation* visibility? TYPE_KW TYPE_NAME type_params? '=' type_body {pin='TYPE_KW'}
+type_decl ::= annotation* modifier? [VAR <<noBreak>>] TYPE_KW type_decl_rest {pin='TYPE_KW'}
+reactive_decl ::= modifier? REACTIVE type_decl_rest {pin='REACTIVE'}
+private type_decl_rest ::= <<noBreak>> type_ident [<<sameLine>> type_params] [<<noBreak>> '=' type_body]
 
-type_params ::= '[' TYPE_NAME (',' TYPE_NAME)* ']'
+type_params ::= '[' <<noBreak>> [type_param (<<noBreak>> ',' <<noBreak>> type_param)*] <<extraComma>> <<noBreak>> ']'
+private type_param ::= any_ident [<<noBreak>> ':' <<noBreak>> trait_bounds]
+private trait_bounds ::= type_ident (<<noBreak>> '+' <<noBreak>> type_ident)*
 
-type_body ::= ['|'] type_variant ('|' type_variant)* [DERIVING derive_list]
-type_variant ::= TYPE_NAME [variant_fields] | record_type_body
-variant_fields ::= '(' type_ref_list ')' | '{' field_type (',' field_type)* '}'
-record_type_body ::= '{' field_type (',' field_type)* '}'
-derive_list ::= '(' TYPE_NAME (',' TYPE_NAME)* ')'
+// A lone name without fields is an alias, not a variant.
+type_body ::= <<noBreak>> record_type_body | variant_list | <<oneLineType>>
+private variant_list ::= '|' type_variant ('|' type_variant)*
+                       | <<noBreak>> type_variant ('|' type_variant)+
+                       | <<variantWithFields>> <<noBreak>> type_variant
+type_variant ::= type_ident [<<sameLine>> variant_fields]
+variant_fields ::= '(' <<oneLine type_ref>> (',' <<oneLine type_ref>>)* <<extraComma>> ')' | '{' [declared_fields] '}'
+record_type_body ::= '{' [declared_fields] '}'
+private declared_fields ::= declared_field (',' declared_field)* ','?
+declared_field ::= [PRIVATE <<noBreak>>] ident <<noBreak>> ':' <<oneLineType>> {elementType=field_type}
 
-// Trait: trait Name [TypeParams] [: Supertraits] [=] members end  OR  trait Name { members }
-trait_decl ::= visibility? TRAIT TYPE_NAME type_params? [':' trait_bound_list] (trait_eq_body | trait_brace_body) {pin='TRAIT'}
-trait_bound_list ::= TYPE_NAME (',' TYPE_NAME)*
-private trait_eq_body ::= ['='] trait_member* END
-trait_brace_body ::= '{' trait_member* '}'
-trait_member ::= fn_decl | bare_fn_decl | fn_signature
-fn_signature ::= ident '(' param_list? ')' ['->' type_ref]
+trait_decl ::= modifier? TRAIT <<noBreak>> type_ident [<<noBreak>> ':' [<<noBreak>> trait_bound_list]] fn_signature* [END] {pin='TRAIT'}
+trait_bound_list ::= type_ident (<<noBreak>> ',' <<noBreak>> type_ident)*
+fn_signature ::= method_name <<noBreak>> params [return_type] [<<noBreak>> '=' value]
+private method_name ::= ident | '==' | '!=' | '<' | '>' | '<=' | '>=' | '+' | '-' | '*' | '/' | '%' | '**' | '++' | '|>'
 
-// Impl: impl Trait for Type { members }  OR  Type: Trait members end
-impl_decl ::= IMPL TYPE_NAME FOR TYPE_NAME impl_body {pin='IMPL'}
-impl_body ::= '{' trait_member* '}'
-colon_impl_decl ::= TYPE_NAME [type_params] ':' TYPE_NAME [WHEN type_constraint_list] trait_member* END
-type_constraint_list ::= type_constraint (',' type_constraint)*
-type_constraint ::= TYPE_NAME ':' TYPE_NAME
+impl_decl ::= modifier? <<oneLine concrete_type>> <<noBreak>> ':' <<noBreak>> type_ident [<<noBreak>> WHEN <<noBreak>> type_constraint_list] impl_method* [END]
+private impl_method ::= !(PUB | '@') fn_decl
+type_constraint_list ::= type_constraint (<<noBreak>> ',' <<noBreak>> type_constraint)*
+type_constraint ::= (type_ident | ident) <<noBreak>> ':' <<noBreak>> trait_bounds
 
-// Template: template name(params) = expr
-template_decl ::= TEMPLATE ident '(' param_list? ')' '=' expr {pin='TEMPLATE'}
+use_decl ::= USE <<noBreak>> (use_path <<sameLine>> '.' <<noBreak>> ('*' | '{' [use_import_list] '}')
+                             | <<qualifiedPath>> use_path [use_alias]) {pin='USE'}
+use_path ::= any_ident (<<noBreak>> '.' <<noBreak>> any_ident)*
+use_import_list ::= use_import (',' use_import)* ','?
+private use_import ::= any_ident [use_alias]
+private use_alias ::= <<sameLine>> <<asKeyword>> <<noBreak>> any_ident
 
-// Reactive: reactive TypeName = type_body
-reactive_decl ::= REACTIVE TYPE_NAME type_params? '=' type_body {pin='REACTIVE'}
+test_decl ::= TEST <<noBreak>> string_expr <<noBreak>> <<assignedValue value>> {pin='TEST'}
 
-// Use: use path [.{names}] [from source] [as alias]
-use_decl ::= USE use_path ['.' '{' use_import_list '}'] [FROM string_expr] [AS ident] {pin='USE'}
-use_path ::= any_ident ('.' any_ident)*
-use_import_list ::= any_ident (',' any_ident)*
+extern_decl ::= EXTERN <<noBreak>> (TYPE_KW <<noBreak>> type_ident | extern_function) {pin='EXTERN'}
+private extern_function ::= ident <<noBreak>> '(' <<noBreak>> extern_param_list? <<noBreak>> ')' return_type <<noBreak>> FROM <<noBreak>> string_expr
+extern_param_list ::= extern_param (<<noBreak>> ',' <<noBreak>> extern_param)* <<extraComma>> {elementType=param_list}
+extern_param ::= extern_param_name <<noBreak>> ':' <<oneLineType>> {elementType=param}
+extern_param_name ::= var_pattern {elementType=pattern}
 
-// Import: import path [.{names}]
-import_decl ::= IMPORT use_path ['.' '{' use_import_list '}'] {pin='IMPORT'}
+top_level_var_decl ::= modifier? VAR var_binding <<assignedValue value>> {pin='VAR' elementType=var_decl}
+var_decl ::= VAR var_binding <<assignedValue expr>> {pin='VAR'}
+private var_binding ::= <<noBreak>> <<oneLinePattern>> [<<noBreak>> ':' <<oneLineType>>] <<noBreak>>
+mvar_decl ::= modifier? MVAR <<noBreak>> ident <<noBreak>> ':' <<oneLineType>> <<noBreak>> <<assignedValue value>> {pin='MVAR'}
+const_decl ::= modifier? CONST <<noBreak>> any_ident [<<noBreak>> ':' <<oneLineType>>] <<noBreak>> <<assignedValue value>> {pin='CONST'}
+binding_decl ::= modifier? <<oneLinePattern>> [<<noBreak>> ':' <<oneLineType>>] <<noBreak>> '=' value
 
-test_decl ::= TEST string_expr block_expr {pin='TEST'}
+// ===== Statements =====
 
-extern_decl ::= EXTERN FN ident '(' param_list? ')' ':' type_ref {pin='EXTERN'}
+private statement ::= <<statementStart>> (var_decl | local_fn_decl | typed_binding | expr [<<sameLine>> '->' <<oneLineType>>] [assign_expr])
 
-var_decl ::= VAR any_ident [':' type_ref] '=' expr {pin='VAR'}
-mvar_decl ::= MVAR any_ident [':' type_ref] '=' expr {pin='MVAR'}
-const_decl ::= CONST any_ident [':' type_ref] '=' expr {pin='CONST'}
+// Line breaks are allowed among the parameters of a local function, as they are
+// among the arguments of a call.
+local_fn_decl ::= ident <<sameLine>> [type_params <<sameLine>>] '(' [local_param_list <<extraComma>>] ')' [<<sameLine>> '->' <<oneLineType>>] <<sameLine>> '=' expr {elementType=fn_decl}
+local_param_list ::= local_param (',' local_param)* {elementType=param_list}
+local_param ::= pattern [<<noBreak>> ':' argument_type] [<<noBreak>> '=' expr] {elementType=param}
+typed_binding ::= <<oneLinePattern>> <<sameLine>> ':' <<oneLineType>> <<sameLine>> '=' expr {elementType=binding_decl}
+
+// Rebinding, or assignment to an index or a field. This is a statement and not
+// an expression, but it may also be a branch of an if that is a statement.
+left assign_expr ::= <<sameLine>> '=' expr {pin=2}
 
 // ===== Expressions =====
 // Order determines precedence: first alternative = lowest precedence.
 // Grammar-Kit extends(".*_expr") = expr generates Pratt parser.
 
-expr ::= fat_arrow_expr
-       | assign_group_expr
+expr ::= lambda_expr
+       | control_flow_group
        | send_expr
+       | pipe_gt_expr
        | pipe_pipe_expr
        | amp_amp_expr
-       | eq_group_expr
-       | comp_group_expr
-       | range_expr
+       | comparison_expr
        | concat_expr
-       | pipe_gt_expr
+       | cons_expr
        | add_group_expr
        | mul_group_expr
        | power_expr
        | prefix_expr
-       | dot_expr
-       | call_expr
-       | index_expr
+       | postfix_group
        | primary_group
 
-// Binary expressions (lowest to highest precedence)
-// Arrow lambda: x => expr, (x, y) => expr — lowest precedence binary operator
-fat_arrow_expr    ::= expr '=>' expr                                {rightAssociative=true}
-assign_group_expr ::= expr ('=' | '+=' | '-=' | '*=' | '/=') expr  {rightAssociative=true}
-send_expr         ::= expr '<-' expr                                {rightAssociative=true}
-pipe_pipe_expr    ::= expr '||' expr
-amp_amp_expr      ::= expr '&&' expr
-eq_group_expr     ::= expr ('==' | '!=') expr
-comp_group_expr   ::= expr ('<' | '>' | '<=' | '>=') expr
-range_expr        ::= expr '..' expr
-concat_expr       ::= expr '++' expr
+private control_flow_group ::= if_expr
+                             | match_expr
+                             | try_expr
+                             | do_expr
+                             | receive_expr
+                             | while_expr
+                             | for_expr
+                             | break_expr
+                             | continue_expr
+                             | return_expr
+                             | spawn_expr
+                             | quote_expr
+
+// Lambda: x => expr, (x, y: Int) => expr, () => expr
+// The Nostos lexer ignores a backslash, so \x => expr is the same as x => expr.
+lambda_expr ::= '\'? lambda_head <<noBreak>> '=>' expr
+private lambda_head ::= ('(' <<noBreak>> lambda_param_list? <<noBreak>> ')' | lambda_param) [<<sameLine>> '->' <<sameLine>> <<oneLineType>>]
+lambda_param_list ::= typed_lambda_param (<<noBreak>> ',' <<noBreak>> typed_lambda_param)* <<extraComma>> {elementType=param_list}
+typed_lambda_param ::= <<oneLinePattern>> [<<noBreak>> ':' <<oneLineType>>] {elementType=param}
+lambda_param ::= <<oneLinePattern>> {elementType=param}
+
+send_expr         ::= expr <<sameLine>> <<unchainedSend>> '<-' expr
 pipe_gt_expr      ::= expr '|>' expr
-add_group_expr    ::= expr ('+' | '-') expr
-mul_group_expr    ::= expr ('*' | '/' | '%') expr
-power_expr        ::= expr '**' expr                                {rightAssociative=true}
+pipe_pipe_expr    ::= expr <<sameLine>> '||' expr
+amp_amp_expr      ::= expr <<sameLine>> '&&' expr
+comparison_expr   ::= expr <<sameLine>> ('==' | '!=' | '<=' | '>=' | '<' | '>') expr
+concat_expr       ::= expr <<sameLine>> '++' expr
+cons_expr         ::= expr <<sameLine>> '::' expr                                     {rightAssociative=true}
+add_group_expr    ::= expr <<sameLine>> !<<negativeLimit>> ('+' | '-') expr
+mul_group_expr    ::= expr <<sameLine>> ('*' | '/' | '%') expr
+power_expr        ::= expr <<sameLine>> '**' expr
 
-// Prefix
-prefix_expr ::= ('-' | '!' | '~') expr
+prefix_expr ::= ('-' | '!' | NOT | '~' !('-' | '!' | NOT)) [&sign <<noBreak>>] expr
 
-// Postfix
-dot_expr   ::= expr '.' (ident | NUMBER)
-call_expr  ::= expr '(' arg_list? ')'
-index_expr ::= expr '[' index_arg ']'
+private postfix_group ::= dot_expr | call_expr | index_expr | type_applied_call_expr | try_operator_expr
+
+dot_expr   ::= expr '.' <<noBreak>> (any_ident | <<tupleIndex>>)
+call_expr  ::= expr <<sameLine>> call_args
+index_expr ::= expr <<sameLine>> '[' index_list <<noBreak>> ']'
+private index_list ::= index_arg (<<noBreak>> ',' index_arg)*
 private index_arg ::= expr
+// f[Type](x), for the types that do not also read as an index expression
+type_applied_call_expr ::= expr <<sameLine>> '[' <<noBreak>> [<<oneLine type_ref_list>>] <<noBreak>> ']' <<sameLine>> call_args {elementType=call_expr}
+try_operator_expr ::= expr <<sameLine>> '?'
 
-arg_list ::= expr (',' expr)*
+// Only a constructor may have a comma after its last argument.
+private call_args ::= <<constructorCall>> '(' [arg_list ','?] ')' | '(' [arg_list <<extraComma>>] ')'
+arg_list ::= arg (',' arg)*
+private arg ::= named_arg | expr
+named_arg ::= ident <<noBreak>> (':' argument_type <<noBreak>> '=' expr | ':' expr [<<typeExpected>> '=' expr] | '=' expr)
 
-// Primary expressions
+// The type in 'name: Type = default'. Only types that also read as an expression
+// are allowed here, so there are no function types or record types.
+private argument_type ::= argument_generic_type | argument_simple_type | argument_list_type | argument_tuple_type
+argument_simple_type ::= ident | type_ident {elementType=simple_type}
+argument_generic_type ::= (ident | type_ident) <<sameLine>> '[' argument_type_list <<noBreak>> ']' {elementType=generic_type}
+argument_list_type ::= '[' argument_type ']' {elementType=list_type}
+argument_tuple_type ::= '(' [argument_type_list] ')' {elementType=tuple_type}
+argument_type_list ::= argument_type (',' argument_type)* {elementType=type_ref_list}
+
 private primary_group ::= literal_expr
+                        | string_expr
+                        | wildcard_expr
                         | ref_expr
                         | paren_expr
                         | list_expr
                         | map_expr
                         | set_expr
                         | block_expr
-                        | record_expr
-                        | if_expr
-                        | match_expr
-                        | try_expr
-                        | while_expr
-                        | for_expr
-                        | backslash_lambda_expr
-                        | fn_lambda_expr
-                        | spawn_expr
-                        | receive_expr
-                        | return_expr
-                        | throw_expr
-                        | break_expr
-                        | continue_expr
-                        | quote_expr
-                        | string_expr
 
-literal_expr ::= NUMBER | TRUE | FALSE
+literal_expr ::= <<number>> | TRUE | FALSE
 
-ref_expr ::= any_ident
+wildcard_expr ::= '_'
 
-paren_expr ::= '(' ')' | '(' expr (',' expr)* ')'
+ref_expr ::= ident | type_ident
 
-list_expr ::= '[' [expr (',' expr)* ['|' expr]] ']'
+paren_expr ::= '(' (<<noBreak>> ')' | expr (',' expr)* <<extraComma>> ')') {pin=1}
 
-record_expr ::= '{' field_init (',' field_init)* '}'
-field_init ::= ident ('=' | ':') expr
+// [a, b], [head | tail], [first..last] and [first..=last]
+list_expr ::= '[' [expr (<<noBreak>> ('..=' | '..') expr | (',' expr)* [list_tail] <<extraComma>>) | list_tail] ']' {pin=1}
+private list_tail ::= '|' expr
 
-map_expr ::= '%{' [map_entry (',' map_entry)*] '}'
-map_entry ::= expr ('=>' | ':') expr
+map_expr ::= '%{' [map_entry (',' map_entry)* ','?] '}' {pin=1}
+map_entry ::= expr <<noBreak>> ':' expr
 
-set_expr ::= '#{' [expr (',' expr)*] '}'
+set_expr ::= '#{' [expr (',' expr)* ','?] '}' {pin=1}
 
-block_expr ::= '{' block_body '}'
-private block_body ::= block_item*
-private block_item ::= expr (';' | ',')?
+block_expr ::= '{' block_body '}' {pin=1}
+private block_body ::= (block_item | <<recoverLine>>)*
+private block_item ::= !'}' statement <<statementEnd>>
 
-if_expr ::= IF expr (THEN expr [ELSE expr] | block_expr [ELSE (block_expr | if_expr)]) {pin='IF'}
+if_expr ::= <<ifExpression if_parts>>
+private if_parts ::= IF expr THEN? branch [ELSE branch] {pin=1}
+private branch ::= <<branchStart>> expr [<<assignmentInBranch>> assign_expr]
 
 match_expr ::= MATCH expr match_brace_body {pin='MATCH'}
-match_arm ::= '|' pattern [WHEN <<parseGuardExpr>>] ('=>' | '->') expr
-match_brace_body ::= '{' brace_match_arm+ '}'
-brace_match_arm ::= pattern [WHEN <<parseGuardExpr>>] ('=>' | '->') expr (';' | ',')?
+match_brace_body ::= '{' <<notEmpty>> match_arms '}' {pin=1}
+private match_arms ::= (brace_match_arm | <<recoverLine>>)*
+brace_match_arm ::= ['|' <<noBreak>>] <<oneLinePattern>> [<<noBreak>> guard] <<noBreak>> '->' [&VAR <<noBreak>>] statement [<<sameLine>> (',' | ';' | '|')]
 
-try_expr ::= TRY expr CATCH (ident block_expr | match_arm+ [END] | try_brace_body) [FINALLY expr] {pin='TRY'}
-try_brace_body ::= '{' brace_match_arm+ '}'
+try_expr ::= TRY expr [CATCH (try_brace_body | <<noBreak>> catch_binder expr)] [FINALLY expr] {pin='TRY'}
+try_brace_body ::= '{' match_arms '}' {pin=1}
+catch_binder ::= wildcard_pattern | var_pattern {elementType=pattern}
 
-while_expr ::= WHILE expr (DO expr | block_expr) {pin='WHILE'}
+do_expr ::= DO (!END (do_binding | expr))* END {pin='DO'}
+do_binding ::= pattern <<sameLine>> '=' expr {elementType=binding_decl}
 
-for_expr ::= FOR (for_in_clause | for_to_clause) (DO expr | block_expr) {pin='FOR'}
-private for_in_clause ::= pattern IN expr
-private for_to_clause ::= ident '=' expr TO expr
+while_expr ::= WHILE expr expr {pin='WHILE'}
 
-backslash_lambda_expr ::= '\' lambda_params? '->' expr
-fn_lambda_expr ::= FN '(' param_list? ')' '->' expr
+for_expr ::= FOR for_binding '=' expr TO expr expr {pin='FOR'}
+for_binding ::= var_pattern {elementType=pattern}
 
-lambda_params ::= ident (',' ident)*
+spawn_expr ::= (SPAWN | SPAWN_LINK | SPAWN_MONITOR) <<noBreak>> thunk {pin=1}
+quote_expr ::= QUOTE <<noBreak>> thunk {pin=1}
+private thunk ::= '(' expr <<noBreak>> ')' | block_expr
 
-spawn_expr ::= (SPAWN | SPAWN_LINK | SPAWN_MONITOR) expr
+receive_expr ::= RECEIVE receive_brace_body {pin='RECEIVE'}
+receive_brace_body ::= '{' match_arms [after_clause] '}' {pin=1}
+after_clause ::= AFTER expr <<noBreak>> '->' expr {pin=1}
 
-receive_expr ::= RECEIVE (match_arm+ | receive_brace_body) [AFTER expr '=>' expr] {pin='RECEIVE'}
-receive_brace_body ::= '{' brace_match_arm+ '}'
-
-return_expr ::= RETURN expr?
-throw_expr ::= THROW expr
-break_expr ::= BREAK
+// The value must start on the same line.
+return_expr ::= RETURN [<<sameLine>> expr]
+break_expr ::= BREAK [<<sameLine>> expr]
 continue_expr ::= CONTINUE
-quote_expr ::= QUOTE block_expr
 
-// String with interpolation
-string_expr ::= string_part+
-private string_part ::= STRING | INTERPOLATION_START expr INTERPOLATION_END
+// String with interpolation. Text between ${ and } that is not an expression
+// is ordinary string content in Nostos.
+string_expr ::= string_parts
+private string_parts ::= string_part (<<adjacent>> string_part)*
+private string_part ::= <<string>> | <<interpolation expr>> | literal_interpolation
+literal_interpolation ::= INTERPOLATION_START <<literalText>>
 
 // ===== Patterns =====
+// A pattern may not contain line breaks. Rules outside this section use
+// <<oneLinePattern>>, which checks that.
 
-pattern ::= or_pattern
-or_pattern ::= guard_pattern ('|' guard_pattern)*
-guard_pattern ::= as_pattern
-as_pattern ::= primary_pattern [AS ident]
+pattern ::= primary_pattern (<<sameLine>> '|' <<sameLine>> primary_pattern)*
 
-private primary_pattern ::= wildcard_pattern
-                           | literal_pattern
-                           | tuple_pattern
-                           | list_pattern
-                           | constructor_pattern
-                           | record_pattern
-                           | map_pattern
-                           | set_pattern
-                           | range_pattern
-                           | pin_pattern
-                           | var_pattern
+private primary_pattern ::= range_pattern
+                          | literal_pattern
+                          | wildcard_pattern
+                          | tuple_pattern
+                          | list_pattern
+                          | record_pattern
+                          | map_pattern
+                          | set_pattern
+                          | pin_pattern
+                          | constructor_pattern
+                          | var_pattern
 
 wildcard_pattern ::= '_'
-var_pattern ::= IDENTIFIER | SELF
-literal_pattern ::= NUMBER | STRING | TRUE | FALSE | MINUS NUMBER
-tuple_pattern ::= '(' [pattern_list] ')'
-list_pattern ::= '[' [guard_pattern (',' guard_pattern)* ['|' pattern]] ']'
-constructor_pattern ::= TYPE_NAME ['(' [pattern_list] ')']
-record_pattern ::= '{' [field_pattern (',' field_pattern)*] '}'
-field_pattern ::= ident ['=' pattern]
-map_pattern ::= '%{' [map_pattern_entry (',' map_pattern_entry)*] '}'
-map_pattern_entry ::= expr ('=>' | ':') pattern
-set_pattern ::= '#{' [pattern_list] '}'
-range_pattern ::= (NUMBER | STRING) '..' (NUMBER | STRING)
+var_pattern ::= ident
+literal_pattern ::= '-' <<negatableNumber>> | <<number>> | string_parts | TRUE | FALSE
+range_pattern ::= range_bound ('..=' | '..') range_bound
+private range_bound ::= '-'? <<rangeNumber>>
+tuple_pattern ::= '(' [pattern_list <<extraComma>>] ')'
+list_pattern ::= '[' [primary_pattern (',' primary_pattern)* ['|' pattern]] ']'
+constructor_pattern ::= type_ident [<<sameLine>> constructor_fields]
+private constructor_fields ::= '(' named_field_pattern (',' named_field_pattern)* ','? ')'
+                             | '(' [pattern_list <<extraComma>>] ')'
+                             | '{' [field_pattern_list] '}'
+record_pattern ::= '{' [field_pattern_list] '}'
+private field_pattern_list ::= (named_field_pattern | field_pattern) (',' (named_field_pattern | field_pattern))* ','?
+named_field_pattern ::= ident ':' pattern {elementType=field_pattern}
+field_pattern ::= wildcard_pattern | var_pattern
+map_pattern ::= '%{' [map_pattern_entry (',' map_pattern_entry)* ','?] '}'
+map_pattern_entry ::= (pin_pattern | map_key) ':' pattern
+map_key ::= <<plainInteger>> | <<string>> | TRUE | FALSE {elementType=literal_pattern}
+set_pattern ::= '#{' [pattern_list ','?] '}'
 pin_pattern ::= '^' ident
 
 pattern_list ::= pattern (',' pattern)*
 
 // ===== Type references =====
-// Named type_ref (not type_expr) to avoid matching extends(".*_expr") = expr
+// Named type_ref (not type_expr) to avoid matching extends(".*_expr") = expr.
+// A type may not contain line breaks. Rules outside this section use
+// <<oneLineType>>, which checks that.
 
-private type_ref ::= function_type | primary_type_ref
+private type_ref ::= primary_type_ref [<<sameLine>> function_type]
 
-function_type ::= '(' [type_ref_list] ')' '->' type_ref
+left function_type ::= '->' type_ref
 
-private primary_type_ref ::= generic_type | tuple_type | record_type | simple_type
+private primary_type_ref ::= generic_type | qualified_type | simple_type | tuple_type | record_type | list_type
 
-generic_type ::= TYPE_NAME '[' type_ref_list ']'
-tuple_type ::= '(' [type_ref_list] ')'
-record_type ::= '{' field_type (',' field_type)* '}'
-simple_type ::= TYPE_NAME | IDENTIFIER
+private qualified_name ::= (IDENTIFIER '.')* type_ident ('.' type_ident)*
+generic_type ::= qualified_name <<sameLine>> '[' type_ref_list? ']'
+qualified_type ::= qualified_name {elementType=simple_type}
+simple_type ::= ident
+tuple_type ::= '(' [tuple_type_list] ')'
+tuple_type_list ::= type_ref (',' type_ref)* <<extraComma>> {elementType=type_ref_list}
+record_type ::= '{' [field_type (',' field_type)* ','?] '}'
+list_type ::= '[' type_ref ']'
 
 field_type ::= ident ':' type_ref
-type_ref_list ::= type_ref (',' type_ref)*
+type_ref_list ::= type_ref (',' type_ref)* ','?
+
+// The type in 'Type: Trait'. It has no type variables, as in 'x: Int = 5'.
+private concrete_type ::= concrete_generic_type | qualified_type | concrete_list_type | concrete_tuple_type
+concrete_generic_type ::= qualified_name <<sameLine>> '[' concrete_type_list? ']' {elementType=generic_type}
+concrete_list_type ::= '[' concrete_type ']' {elementType=list_type}
+concrete_tuple_type ::= '(' concrete_type_list ')' {elementType=tuple_type}
+concrete_type_list ::= concrete_type (',' concrete_type)* ','? {elementType=type_ref_list}

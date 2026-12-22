@@ -1,3 +1,5 @@
-list.map(x => x * 2)
+main() = {
+    list.map(x => x * 2)
 
-list.fold(0, (acc, x) => acc + x)
+    list.fold(0, (acc, x) => acc + x)
+}

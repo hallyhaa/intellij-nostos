@@ -1,5 +1,11 @@
-match x {
-    0 => "zero",
-    n when n > 0 => "positive",
-    _ => "negative"
+main() = {
+    match x {
+        0 -> "zero",
+        1..=9 | -1 -> "small",
+        n when n > 0 -> "positive",
+        Point(x: a, y: b) -> a,
+        %{"k": v} -> v,
+        ^expected -> "pinned",
+        _ -> "negative"
+    }
 }

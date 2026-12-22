@@ -25,18 +25,19 @@ class NostosFindUsagesProvider : FindUsagesProvider {
 
     override fun getType(element: PsiElement): String {
         return when (element) {
-            is NostosFnDecl, is NostosBareFnDecl, is NostosFnSignature -> "function"
+            is NostosFnDecl, is NostosFnSignature -> "function"
             is NostosExternDecl -> "extern function"
             is NostosTemplateDecl -> "template"
             is NostosTypeDecl -> "type"
             is NostosTraitDecl -> "trait"
             is NostosReactiveDecl -> "reactive type"
             is NostosModuleDecl -> "module"
-            is NostosImplDecl, is NostosColonImplDecl -> "impl"
+            is NostosImplDecl -> "impl"
             is NostosVarDecl -> "variable"
             is NostosMvarDecl -> "mutable variable"
             is NostosConstDecl -> "constant"
-            is NostosParam, is NostosBareParam -> "parameter"
+            is NostosBindingDecl -> "value"
+            is NostosParam -> "parameter"
             is NostosTypeVariant -> "type variant"
             else -> "element"
         }

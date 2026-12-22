@@ -1,0 +1,13 @@
+# expect: 0
+# Nested block
+
+main() = {
+    x = 5
+    y = {
+        z = 10
+        z + 1
+    }
+    result = x + y + 5
+    assert_eq(21, result)
+    0
+}

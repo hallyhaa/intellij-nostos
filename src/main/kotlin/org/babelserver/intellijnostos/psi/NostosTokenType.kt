@@ -13,7 +13,7 @@ class NostosTokenType(debugName: String) : IElementType(debugName, NostosLanguag
      * than "IDENTIFIER".
      *
      * Keyword/operator tokens (whose debug name is their literal text, e.g.
-     * "fn", ")") are returned verbatim. We must NOT quote them here: the
+     * "match", ")") are returned verbatim. We must NOT quote them here: the
      * parser's expected-tokens formatter already wraps any name that does not
      * start with an identifier character in single quotes, so pre-quoting
      * produced doubled quotes like ''self'' and '')'' in error messages.

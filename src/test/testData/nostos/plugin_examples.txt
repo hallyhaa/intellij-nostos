@@ -1,0 +1,143 @@
+### invalid line break before the parameters
+f
+(x) = x
+### invalid line break among parameters
+f(x,
+  y) = x
+### invalid line break before a return type
+f(x)
+  -> Int = x
+### invalid trailing comma after parameters
+f(x, y,) = x
+### invalid trailing comma after arguments
+main() = f(1, 2,)
+### invalid trailing comma in a list
+main() = [1, 2,]
+### invalid trailing comma in a tuple
+main() = (1, 2,)
+### invalid assignment as an argument
+main() = f((x = 5))
+### invalid assignment as a condition
+main() = {
+    if x = 5 then 1 else 2
+}
+### invalid assignment in an if used as a value
+main() = {
+    y = f(if a then b = 1 else 2)
+}
+### invalid Int8 out of range
+main() = 128i8
+### invalid UInt8 out of range
+main() = 300u8
+### invalid negative UInt8
+main() = -300u8
+### invalid Int out of range
+main() = 9223372036854775808
+### invalid expression at the top level
+println("hello")
+### invalid number at the top level
+42
+### invalid two statements on one line
+main() = {
+    f(1) g(2)
+}
+### invalid keyword fn
+fn main() = 1
+### invalid for in
+main() = {
+    for i in [1, 2] { println(i) }
+}
+### invalid fat arrow in a match arm
+main() = match x { 1 => 2 }
+### invalid match without arms
+main() = match x { }
+### invalid var without a value
+main() = {
+    var x
+    x
+}
+### invalid var with a malformed type
+main() = {
+    var x: 3
+    x
+}
+### invalid mvar in a block
+main() = {
+    mvar x: Int = 1
+}
+### invalid mvar without a type
+mvar x = 1
+### invalid import
+import std.list
+### invalid bare use
+use std
+### invalid impl for
+impl Show for Int
+end
+### invalid trait with braces
+trait Show {
+    show(self) -> String
+}
+### invalid splice of a negation
+template t(fn) = quote { ~ not fn }
+### invalid adjacent strings
+main() = f("a""b")
+### invalid empty character
+main() = f('')
+### invalid line break in a pattern
+f(x) = match x {
+    Some(
+        y) -> y
+}
+### invalid chained send
+main() = a <- b <- c
+### invalid default after a value that is not a type
+main() = f(Cfg(length: n => n = 2))
+### invalid default after a wildcard
+main() = {
+    render(x, pad: _ = " ") = pad ++ show(x)
+    render(1)
+}
+### invalid smallest Int8 after a name that is also a keyword
+main() = to -128i8
+### invalid sign on a new line in a constant
+const x =
+    -1
+### invalid sign on a new line in a default value
+f(x =
+    !true) = x
+### valid sign on a new line in a function body
+f() =
+    -1
+### valid constant on a new line
+const x =
+    1
+### valid lambda on a new line after a timeout
+main() = receive { x -> 1 after 5 ->
+    z => z }
+### valid lambda on a new line as the tail of a list
+main() = [1 |
+    z => z]
+### valid if as the guard of a function
+f(x) when if x then true else false = 1
+### valid if without else as the guard of a function
+f(x) when if x then true = 1
+### valid nested ifs as the guard of a function
+f(x) when if x then true else if y then true else false -> Int = 1
+### valid assignment in a block in the guard of a function
+f(x) when { if x then y = 1 else y = 2
+    true } = 1
+### valid if as the guard of a template
+template t(x) when if x then true else false = 1
+### invalid assignment in an if in the guard of a function
+f(x) when g(if x then y = 1 else 2) = 1
+### valid incomplete expression in an interpolation
+main() = "${1 + } and ${s.replace("a", "" + ).length()} and ${[1, 2}"
+### valid shell syntax in an interpolation
+main() = "${HOME:-/tmp} ${#name} ${}"
+### valid interpolation in a string in an interpolation
+main() = "a${"b${c}d" ++ f("${ {e} }")}g"
+### valid incomplete expression in a string in an interpolation
+main() = "a${"b${c + }d"}e"
+### invalid interpolation without an end
+main() = "${#{1, 2} b"

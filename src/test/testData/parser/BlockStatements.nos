@@ -1,0 +1,8 @@
+main() = {
+    var total = 0
+    var (a, b): (Int, Int) = (1, 2)
+    limit: Int = 5
+    double(n: Int) -> Int = n * 2
+    total = double(a) + b
+    (total, limit)
+}

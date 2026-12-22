@@ -12,7 +12,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testResolveFnCall() {
         myFixture.configureByText("test.nos", """
-            fn add(x: Int, y: Int): Int = x + y
+            add(x: Int, y: Int) -> Int = x + y
             result = a<caret>dd(1, 2)
         """.trimIndent())
         val resolved = resolveAtCaret()
@@ -26,7 +26,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
             result = doub<caret>le(5)
         """.trimIndent())
         val resolved = resolveAtCaret()
-        assertInstanceOf(resolved, NostosBareFnDecl::class.java)
+        assertInstanceOf(resolved, NostosFnDecl::class.java)
         assertEquals("double", (resolved as NostosNamedElement).name)
     }
 
@@ -41,7 +41,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testResolveFnParam() {
         myFixture.configureByText("test.nos", """
-            fn add(x: Int, y: Int): Int = <caret>x + y
+            add(x: Int, y: Int) -> Int = <caret>x + y
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosParam::class.java)
@@ -53,13 +53,13 @@ class NostosReferenceTest : BasePlatformTestCase() {
             double(n) = <caret>n * 2
         """.trimIndent())
         val resolved = resolveAtCaret()
-        assertInstanceOf(resolved, NostosBareParam::class.java)
+        assertInstanceOf(resolved, NostosParam::class.java)
     }
 
     fun testResolveTypeRef() {
         myFixture.configureByText("test.nos", """
             type Colour = Red | Green | Blue
-            fn paint(c: Colo<caret>ur): Int = 0
+            paint(c: Colo<caret>ur) -> Int = 0
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosTypeDecl::class.java)
@@ -68,10 +68,10 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testResolveTraitRef() {
         myFixture.configureByText("test.nos", """
-            trait Printable {
-                fn show(self) -> String
-            }
-            fn display(p: Printa<caret>ble): String = p.show()
+            trait Printable
+                show(self) -> String
+            end
+            display(p: Printa<caret>ble) -> String = p.show()
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosTraitDecl::class.java)
@@ -81,7 +81,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testCrossFileResolve() {
         myFixture.configureByText("helpers.nos", """
-            fn helper(x: Int): Int = x + 1
+            helper(x: Int) -> Int = x + 1
         """.trimIndent())
         myFixture.configureByText("main.nos", """
             result = hel<caret>per(42)
@@ -97,7 +97,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
             type Colour = Red | Green | Blue
         """.trimIndent())
         myFixture.configureByText("main.nos", """
-            fn paint(c: Colo<caret>ur): Int = 0
+            paint(c: Colo<caret>ur) -> Int = 0
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosTypeDecl::class.java)
@@ -108,7 +108,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testFindUsagesOfFn() {
         myFixture.configureByText("test.nos", """
-            fn a<caret>dd(x: Int, y: Int): Int = x + y
+            a<caret>dd(x: Int, y: Int) -> Int = x + y
             a = add(1, 2)
             b = add(3, 4)
         """.trimIndent())
@@ -119,7 +119,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
     fun testFindUsagesOfType() {
         myFixture.configureByText("test.nos", """
             type Colo<caret>ur = Red | Green | Blue
-            fn paint(c: Colour): Colour = c
+            paint(c: Colour) -> Colour = c
         """.trimIndent())
         val usages = myFixture.testFindUsages("test.nos")
         assertEquals("Expected 2 usages of 'Colour'", 2, usages.size)
@@ -129,33 +129,73 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testRenameFn() {
         myFixture.configureByText("test.nos", """
-            fn a<caret>dd(x: Int, y: Int): Int = x + y
+            a<caret>dd(x: Int, y: Int) -> Int = x + y
             result = add(1, 2)
         """.trimIndent())
         myFixture.renameElementAtCaret("sum")
         myFixture.checkResult("""
-            fn sum(x: Int, y: Int): Int = x + y
+            sum(x: Int, y: Int) -> Int = x + y
             result = sum(1, 2)
         """.trimIndent())
     }
 
     // ==================== Resolve: lambda params ====================
 
-    fun testResolveBackslashLambdaParam() {
+    fun testResolveLambdaParam() {
         myFixture.configureByText("test.nos", """
-            mapper = \x -> <caret>x + 1
-        """.trimIndent())
-        val resolved = resolveAtCaret()
-        assertEquals("x", resolved!!.text)
-    }
-
-    fun testResolveFnLambdaParam() {
-        myFixture.configureByText("test.nos", """
-            mapper = fn(x) -> <caret>x * 2
+            mapper = x => <caret>x + 1
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosParam::class.java)
         assertEquals("x", (resolved as NostosNamedElement).name)
+    }
+
+    fun testResolveParenthesisedLambdaParam() {
+        myFixture.configureByText("test.nos", """
+            adder = (x: Int, y: Int) => x + <caret>y
+        """.trimIndent())
+        val resolved = resolveAtCaret()
+        assertInstanceOf(resolved, NostosParam::class.java)
+        assertEquals("y", (resolved as NostosNamedElement).name)
+    }
+
+    // ==================== Resolve: declarations in blocks ====================
+
+    fun testResolveVarInBlock() {
+        myFixture.configureByText("test.nos", """
+            main() = {
+                var count = 0
+                coun<caret>t + 1
+            }
+        """.trimIndent())
+        assertInstanceOf(resolveAtCaret(), NostosVarDecl::class.java)
+    }
+
+    fun testResolveLocalFunction() {
+        myFixture.configureByText("test.nos", """
+            main() = {
+                double(n: Int) -> Int = n * 2
+                doub<caret>le(4)
+            }
+        """.trimIndent())
+        assertInstanceOf(resolveAtCaret(), NostosFnDecl::class.java)
+    }
+
+    fun testResolveDestructuredVar() {
+        myFixture.configureByText("test.nos", """
+            main() = {
+                var (first, second) = (1, 2)
+                secon<caret>d + 1
+            }
+        """.trimIndent())
+        assertEquals("second", resolveAtCaret()!!.text)
+    }
+
+    fun testResolveCatchBinder() {
+        myFixture.configureByText("test.nos", """
+            main() = try { risky() } catch e { println(<caret>e) }
+        """.trimIndent())
+        assertEquals("e", resolveAtCaret()!!.text)
     }
 
     // ==================== Resolve: const at file level ====================
@@ -174,7 +214,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testResolveForLoopBinding() {
         myFixture.configureByText("test.nos", """
-            result = for i in [1, 2, 3] do <caret>i + 1
+            result = for i = 1 to 3 { <caret>i + 1 }
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertNotNull("Expected for-loop variable to resolve", resolved)
@@ -186,7 +226,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
     fun testResolveMatchArmBinding() {
         myFixture.configureByText("test.nos", """
             result = match x {
-                n => <caret>n + 1,
+                n -> <caret>n + 1,
             }
         """.trimIndent())
         val resolved = resolveAtCaret()
@@ -198,7 +238,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testResolveExternParam() {
         myFixture.configureByText("test.nos", """
-            extern fn printf(fmt: String): Int
+            extern printf(fmt: String) -> Int from "lib"
             result = fm<caret>t
         """.trimIndent())
         // extern params are not in scope outside the declaration,
@@ -223,7 +263,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
     fun testResolveInModule() {
         myFixture.configureByText("test.nos", """
             module Math
-                fn square(x: Int): Int = x * x
+                square(x: Int) -> Int = x * x
             end
             result = squa<caret>re(5)
         """.trimIndent())
@@ -237,7 +277,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
     fun testResolveTypeVariantAsType() {
         myFixture.configureByText("test.nos", """
             type Shape = Circle(Float) | Rectangle(Float, Float)
-            fn area(s: Circl<caret>e): Float = 0.0
+            area(s: Circl<caret>e) -> Float = 0.0
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosTypeVariant::class.java)
@@ -247,7 +287,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
     fun testResolveReactiveType() {
         myFixture.configureByText("test.nos", """
             reactive Counter = Int
-            fn check(c: Counte<caret>r): Int = 0
+            check(c: Counte<caret>r) -> Int = 0
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosReactiveDecl::class.java)
@@ -256,9 +296,9 @@ class NostosReferenceTest : BasePlatformTestCase() {
     fun testResolveModuleAsType() {
         myFixture.configureByText("test.nos", """
             module Utils
-                fn helper(): Int = 0
+                helper() -> Int = 0
             end
-            fn check(u: Util<caret>s): Int = 0
+            check(u: Util<caret>s) -> Int = 0
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosModuleDecl::class.java)
@@ -269,7 +309,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
             module Shapes
                 type Circle = { radius: Float }
             end
-            fn draw(c: Circl<caret>e): Int = 0
+            draw(c: Circl<caret>e) -> Int = 0
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosTypeDecl::class.java)
@@ -278,11 +318,11 @@ class NostosReferenceTest : BasePlatformTestCase() {
     fun testResolveTraitInModule() {
         myFixture.configureByText("test.nos", """
             module Traits
-                trait Showable {
-                    fn show(self) -> String
-                }
+                trait Showable
+                    show(self) -> String
+                end
             end
-            fn display(s: Showab<caret>le): String = s.show()
+            display(s: Showab<caret>le) -> String = s.show()
         """.trimIndent())
         val resolved = resolveAtCaret()
         assertInstanceOf(resolved, NostosTraitDecl::class.java)
@@ -293,12 +333,12 @@ class NostosReferenceTest : BasePlatformTestCase() {
     fun testRenameType() {
         myFixture.configureByText("test.nos", """
             type Colo<caret>ur = Red | Green | Blue
-            fn paint(c: Colour): Colour = c
+            paint(c: Colour) -> Colour = c
         """.trimIndent())
         myFixture.renameElementAtCaret("Color")
         myFixture.checkResult("""
             type Color = Red | Green | Blue
-            fn paint(c: Color): Color = c
+            paint(c: Color) -> Color = c
         """.trimIndent())
     }
 
@@ -316,7 +356,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
 
     fun testFindUsagesOfParam() {
         myFixture.configureByText("test.nos", """
-            fn add(<caret>x: Int, y: Int): Int = x + x + y
+            add(<caret>x: Int, y: Int) -> Int = x + x + y
         """.trimIndent())
         val usages = myFixture.testFindUsages("test.nos")
         assertEquals("Expected 2 usages of 'x'", 2, usages.size)

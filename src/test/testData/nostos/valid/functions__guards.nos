@@ -1,0 +1,10 @@
+# expect: 0
+# Function with guards
+
+myAbs(n) when n >= 0 = n
+myAbs(n) = -n
+
+main() = {
+    assert_eq(3, myAbs(-3))
+    0
+}

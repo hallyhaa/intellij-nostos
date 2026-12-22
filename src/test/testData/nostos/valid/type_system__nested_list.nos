@@ -1,0 +1,7 @@
+# expect: [[1, 2], [3, 4]]
+# Nested list type
+
+main() = {
+    matrix: List[List[Int]] = [[1, 2], [3, 4]]
+    matrix
+}

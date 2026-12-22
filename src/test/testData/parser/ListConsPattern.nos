@@ -1,4 +1,6 @@
-match xs {
-    [h | t] -> h,
-    [] -> 0
+main() = {
+    match xs {
+        [h | t] -> h,
+        [] -> 0
+    }
 }

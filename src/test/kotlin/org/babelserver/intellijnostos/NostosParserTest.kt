@@ -57,4 +57,8 @@ class NostosParserTest : BasePlatformTestCase() {
     fun testListConsExpr() = doParserTest()
     fun testSessionDebug() = doParserTest()
     fun testModule() = doParserTest()
+    fun testBlockStatements() = doParserTest()
+    fun testBlockErrorRecovery() = doParserTest()
+    fun testLineBreaks() = doParserTest()
+    fun testItems() = doParserTest()
 }

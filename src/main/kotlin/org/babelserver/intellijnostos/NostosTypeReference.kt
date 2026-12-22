@@ -74,7 +74,7 @@ class NostosTypeReference(element: PsiElement, private val nameText: String) :
     }
 
     override fun handleElementRename(newElementName: String): PsiElement {
-        val typeNameNode = element.node.findChildByType(NostosTypes.TYPE_NAME) ?: return element
+        val typeNameNode = org.babelserver.intellijnostos.psi.impl.lastTypeName(element.node) ?: return element
         val newNode = org.babelserver.intellijnostos.psi.impl.NostosElementFactory
             .createIdentifier(element.project, newElementName, NostosTypes.TYPE_NAME)
         typeNameNode.treeParent.replaceChild(typeNameNode, newNode)

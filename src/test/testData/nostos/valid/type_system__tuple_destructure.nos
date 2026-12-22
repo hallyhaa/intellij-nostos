@@ -1,0 +1,8 @@
+# expect: 30
+# Tuple destructuring with typed bindings
+
+main() = {
+    pair: (Int, Int) = (10, 20)
+    sum: Int = pair.0 + pair.1
+    sum
+}

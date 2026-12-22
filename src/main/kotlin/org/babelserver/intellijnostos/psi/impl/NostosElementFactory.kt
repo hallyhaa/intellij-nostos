@@ -13,7 +13,7 @@ object NostosElementFactory {
         // Generate a small Nostos snippet that produces the desired token type
         val text = when (tokenType) {
             NostosTypes.TYPE_NAME -> "type $name = Unit"
-            NostosTypes.FUNCTION_NAME -> "fn $name() = 0"
+            NostosTypes.FUNCTION_NAME -> "$name() = 0"
             else -> "var $name = 0"
         }
         val file = PsiFileFactory.getInstance(project)

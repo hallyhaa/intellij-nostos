@@ -1,9 +1,7 @@
-import Std.List
-
-use Http.Server
+use Http.{Server}
 
 module Helpers
-    fn double(n: Int): Int = n * 2
+    double(n: Int) -> Int = n * 2
 end
 
 type Colour = Red | Green | Blue
@@ -12,15 +10,15 @@ type Person = { name: String, age: Int }
 
 reactive Counter = Increment | Decrement | Reset
 
-trait Printable {
-    fn show(self) -> String
-}
+trait Printable
+    show(self) -> String
+end
 
-impl Printable for Person {
-    fn show(self) -> String = self.name
-}
+Person: Printable
+    show(self) -> String = self.name
+end
 
-fn add(x: Int, y: Int): Int = x + y
+add(x: Int, y: Int) -> Int = x + y
 
 last_destination(move) = {
     dests = get_destinations(move)
@@ -29,12 +27,14 @@ last_destination(move) = {
 
 template page(title: String) = "<html>" ++ title ++ "</html>"
 
-extern fn greet(name: String): String
+extern greet(name: String) -> String from "lib"
 
 var x = 42
-mvar count = 0
+mvar count: Int = 0
 const MAX = 100
 
-test "addition" {
+test "addition" = {
     assert(1 + 1 == 2)
 }
+
+limit = 10

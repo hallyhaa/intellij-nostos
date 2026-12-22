@@ -1,0 +1,8 @@
+# expect: world
+# Mutable String type
+
+main() = {
+    var s: String = "hello"
+    s = "world"
+    s
+}

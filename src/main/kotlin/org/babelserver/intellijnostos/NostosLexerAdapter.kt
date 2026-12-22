@@ -27,11 +27,11 @@ internal class NostosStateEncodingLexer(
     private val flexLexer: NostosFlexLexer
 ) : FlexAdapter(flexLexer) {
     override fun getState(): Int {
-        return super.getState() or (flexLexer.interpolationDepth shl 16)
+        return super.getState() or (flexLexer.interpolationState shl 16)
     }
 
     override fun start(buffer: CharSequence, startOffset: Int, endOffset: Int, initialState: Int) {
-        flexLexer.interpolationDepth = initialState ushr 16
+        flexLexer.interpolationState = initialState ushr 16
         super.start(buffer, startOffset, endOffset, initialState and 0xFFFF)
     }
 }

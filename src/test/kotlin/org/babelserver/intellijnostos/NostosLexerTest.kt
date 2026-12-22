@@ -333,9 +333,9 @@ class NostosLexerTest {
 
     @Test
     fun floatWithPositiveExponent() {
-        val (type, text) = singleToken("5E+3")
+        val (type, text) = singleToken("5.0E+3")
         assertEquals(NostosTypes.NUMBER, type)
-        assertEquals("5E+3", text)
+        assertEquals("5.0E+3", text)
     }
 
     @Test
@@ -358,12 +358,10 @@ class NostosLexerTest {
     @Test
     fun allKeywords() {
         val expectedKeywords = mapOf(
-            "fn" to NostosTypes.FN,
             "if" to NostosTypes.IF,
             "then" to NostosTypes.THEN,
             "else" to NostosTypes.ELSE,
             "match" to NostosTypes.MATCH,
-            "with" to NostosTypes.WITH,
             "type" to NostosTypes.TYPE_KW,
             "trait" to NostosTypes.TRAIT,
             "end" to NostosTypes.END,
@@ -377,7 +375,6 @@ class NostosLexerTest {
             "const" to NostosTypes.CONST,
             "for" to NostosTypes.FOR,
             "to" to NostosTypes.TO,
-            "in" to NostosTypes.IN,
             "while" to NostosTypes.WHILE,
             "do" to NostosTypes.DO,
             "break" to NostosTypes.BREAK,
@@ -391,22 +388,19 @@ class NostosLexerTest {
             "try" to NostosTypes.TRY,
             "catch" to NostosTypes.CATCH,
             "finally" to NostosTypes.FINALLY,
-            "throw" to NostosTypes.THROW,
             "panic" to NostosTypes.PANIC,
             "when" to NostosTypes.WHEN,
+            "not" to NostosTypes.NOT,
             "true" to NostosTypes.TRUE,
             "false" to NostosTypes.FALSE,
             "self" to NostosTypes.SELF,
             "Self" to NostosTypes.SELF_TYPE,
             "reactive" to NostosTypes.REACTIVE,
-            "deriving" to NostosTypes.DERIVING,
-            "where" to NostosTypes.WHERE,
-            "forall" to NostosTypes.FORALL,
             "extern" to NostosTypes.EXTERN,
             "test" to NostosTypes.TEST,
             "quote" to NostosTypes.QUOTE,
             "from" to NostosTypes.FROM,
-            "as" to NostosTypes.AS,
+            "template" to NostosTypes.TEMPLATE,
         )
         for ((kw, expectedType) in expectedKeywords) {
             val (type, text) = singleToken(kw)
@@ -924,10 +918,10 @@ class NostosLexerTest {
     @Test
     fun underscoreAsWildcard() {
         // Single underscore is a wildcard/discard pattern
-        val tokens = tokenize("match x with _ -> 0")
+        val tokens = tokenize("match x { _ -> 0")
         assertEquals(NostosTypes.MATCH, tokens[0].first)
         assertEquals(NostosTypes.IDENTIFIER, tokens[1].first)  // x
-        assertEquals(NostosTypes.WITH, tokens[2].first)
+        assertEquals(NostosTypes.LBRACE, tokens[2].first)
         assertEquals(NostosTypes.UNDERSCORE, tokens[3].first)  // _
         assertEquals(NostosTypes.ARROW, tokens[4].first)
         assertEquals(NostosTypes.NUMBER, tokens[5].first)
@@ -956,23 +950,27 @@ class NostosLexerTest {
     }
 
     @Test
-    fun fnKeyword() {
-        val (type, text) = singleToken("fn")
-        assertEquals(NostosTypes.FN, type)
-        assertEquals("fn", text)
+    fun wordsThatAreNotReserved() {
+        for (word in listOf("fn", "in", "as", "with", "where", "throw", "impl", "deriving", "forall")) {
+            val (type, _) = singleToken(word)
+            assertEquals(NostosTypes.IDENTIFIER, type, "Expected an identifier for: $word")
+        }
     }
 
     @Test
-    fun inKeyword() {
-        val (type, text) = singleToken("in")
-        assertEquals(NostosTypes.IN, type)
-        assertEquals("in", text)
+    fun typedNumbers() {
+        for (number in listOf("42i8", "42u64", "1_000n", "3.14f32", "42d")) {
+            val (type, text) = singleToken(number)
+            assertEquals(NostosTypes.NUMBER, type)
+            assertEquals(number, text)
+        }
     }
 
     @Test
-    fun asKeyword() {
-        val (type, text) = singleToken("as")
-        assertEquals(NostosTypes.AS, type)
-        assertEquals("as", text)
+    fun inclusiveRange() {
+        assertEquals(
+            listOf(NostosTypes.NUMBER, NostosTypes.DOT_DOT_EQ, NostosTypes.NUMBER),
+            tokenTypes("1..=10"),
+        )
     }
 }

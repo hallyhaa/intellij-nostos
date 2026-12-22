@@ -47,17 +47,14 @@ class NostosCompletionContributor : CompletionContributor() {
     companion object {
         private val ALL_KEYWORDS = listOf(
             // Declarations
-            kw("fn", " "),
             kw("type", " "),
             kw("trait", " "),
-            kw("impl", " "),
             kw("module", " "),
-            kw("import", " "),
             kw("use", " "),
             kw("var", " "),
             kw("mvar", " "),
             kw("const", " "),
-            KeywordEntry("extern", " fn") { insertSuffix(it, " fn ") },
+            kw("extern", " "),
             kw("template", " "),
             kw("reactive", " "),
             KeywordEntry("test", " \"\"") { insertSuffix(it, " \"\"", -1) },
@@ -69,10 +66,9 @@ class NostosCompletionContributor : CompletionContributor() {
             kw("then", " "),
             kw("else", " "),
             KeywordEntry("match", " ... {}") { insertSuffix(it, " ") },
-            KeywordEntry("for", " ... in") { insertSuffix(it, " ") },
-            KeywordEntry("while", " ... do") { insertSuffix(it, " ") },
+            KeywordEntry("for", " ... to") { insertSuffix(it, " ") },
+            KeywordEntry("while", " ... {}") { insertSuffix(it, " ") },
             kw("do", " "),
-            kw("in", " "),
             kw("to", " "),
             kw("return", " "),
             KeywordEntry("break"),
@@ -82,7 +78,6 @@ class NostosCompletionContributor : CompletionContributor() {
             KeywordEntry("try", " ... catch") { insertSuffix(it, " ") },
             kw("catch", " "),
             kw("finally", " "),
-            kw("throw", " "),
             kw("panic", " "),
 
             // Concurrency
@@ -95,11 +90,9 @@ class NostosCompletionContributor : CompletionContributor() {
             // Other keywords
             kw("when", " "),
             KeywordEntry("end"),
-            kw("with", " "),
             kw("as", " "),
             kw("from", " "),
-            kw("where", " "),
-            KeywordEntry("deriving", " ()") { insertSurrounding(it, " (", ")") },
+            kw("not", " "),
             kw("quote", " "),
 
             // Literals
@@ -127,18 +120,6 @@ class NostosCompletionContributor : CompletionContributor() {
                 document.insertString(offset, suffix)
             }
             editor.caretModel.moveToOffset(offset + suffix.length + caretBackOffset)
-        }
-
-        private fun insertSurrounding(
-            context: InsertionContext,
-            prefix: String,
-            suffix: String
-        ) {
-            val editor = context.editor
-            val offset = context.tailOffset
-            val document = editor.document
-            document.insertString(offset, prefix + suffix)
-            editor.caretModel.moveToOffset(offset + prefix.length)
         }
     }
 

@@ -24,18 +24,85 @@ import static org.babelserver.intellijnostos.psi.NostosTypes.*;
         this((java.io.Reader)null);
     }
 
-    /** Tracks brace depth for string interpolation (${...}). */
-    public int interpolationDepth = 0;
+    /**
+     * The number of open braces in each open string interpolation (${...}),
+     * the innermost last. A string in an interpolation may have its own.
+     */
+    private int[] braceDepths = new int[4];
+    private int interpolations = 0;
+
+    private void openInterpolation() {
+        if (interpolations == braceDepths.length) {
+            braceDepths = java.util.Arrays.copyOf(braceDepths, 2 * interpolations);
+        }
+        braceDepths[interpolations++] = 1;
+    }
+
+    private void openBrace() {
+        if (interpolations > 0) braceDepths[interpolations - 1]++;
+    }
+
+    /** Returns true if the brace closes an interpolation. */
+    private boolean closeBrace() {
+        if (interpolations == 0 || --braceDepths[interpolations - 1] > 0) return false;
+        interpolations--;
+        return true;
+    }
+
+    /** The brace depths of the three innermost interpolations, five bits for each. */
+    public int getInterpolationState() {
+        int state = 0;
+        for (int i = Math.max(0, interpolations - 3); i < interpolations; i++) {
+            state = state << 5 | Math.min(braceDepths[i], 31);
+        }
+        return state;
+    }
+
+    public void setInterpolationState(int state) {
+        interpolations = 0;
+        for (int shift = 10; shift >= 0; shift -= 5) {
+            int depth = state >> shift & 31;
+            if (depth > 0) {
+                openInterpolation();
+                braceDepths[interpolations - 1] = depth;
+            }
+        }
+    }
+
+    /**
+     * Ends a line comment before the brace that closes the interpolation around
+     * it. Nostos finds that brace first, so braces in the comment count, except
+     * in quotes.
+     */
+    private void limitComment() {
+        if (interpolations == 0) return;
+        char quote = 0;
+        for (int i = 1; i < yylength(); i++) {
+            char c = yycharat(i);
+            if (quote != 0) {
+                if (c == '\\') i++;
+                else if (c == quote) quote = 0;
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '{') {
+                openBrace();
+            } else if (c == '}') {
+                if (braceDepths[interpolations - 1] == 1) {
+                    yypushback(yylength() - i);
+                    return;
+                }
+                closeBrace();
+            }
+        }
+    }
 
     private IElementType identifierOrKeyword(boolean beforeParen) {
         String text = yytext().toString();
         switch (text) {
-            case "fn": return FN;
             case "if": return IF;
             case "then": return THEN;
             case "else": return ELSE;
             case "match": return MATCH;
-            case "with": return WITH;
             case "type": return TYPE_KW;
             case "trait": return TRAIT;
             case "end": return END;
@@ -49,7 +116,6 @@ import static org.babelserver.intellijnostos.psi.NostosTypes.*;
             case "const": return CONST;
             case "for": return FOR;
             case "to": return TO;
-            case "in": return IN;
             case "while": return WHILE;
             case "do": return DO;
             case "break": return BREAK;
@@ -63,23 +129,18 @@ import static org.babelserver.intellijnostos.psi.NostosTypes.*;
             case "try": return TRY;
             case "catch": return CATCH;
             case "finally": return FINALLY;
-            case "throw": return THROW;
             case "panic": return PANIC;
             case "when": return WHEN;
+            case "not": return NOT;
             case "true": return TRUE;
             case "false": return FALSE;
             case "self": return SELF;
             case "Self": return SELF_TYPE;
             case "reactive": return REACTIVE;
-            case "deriving": return DERIVING;
-            case "where": return WHERE;
-            case "forall": return FORALL;
             case "extern": return EXTERN;
             case "test": return TEST;
             case "quote": return QUOTE;
             case "from": return FROM;
-            case "as": return AS;
-            case "impl": return IMPL;
             case "template": return TEMPLATE;
             case "_": return UNDERSCORE;
             default:
@@ -110,8 +171,9 @@ BinInteger      = 0 [bB] ({BinDigit} | "_")+
 FracPart        = "." {Digit} ({Digit} | "_")*
 Exponent        = [eE] [+-]? {Digit}+
 DecimalSuffix   = "d"
-FloatNumber     = {DecInteger} {FracPart} {Exponent}? {DecimalSuffix}?
-                | {DecInteger} {Exponent} {DecimalSuffix}?
+IntegerSuffix   = "i8" | "i16" | "i32" | "u8" | "u16" | "u32" | "u64" | "n"
+TypedInteger    = {DecInteger} {IntegerSuffix}
+FloatNumber     = {DecInteger} {FracPart} {Exponent}? "f32"?
                 | {DecInteger} {FracPart}? {DecimalSuffix}
 
 %%
@@ -128,7 +190,7 @@ FloatNumber     = {DecInteger} {FracPart} {Exponent}? {DecimalSuffix}?
 /* ===== S_STRING state ===== */
 
 <S_STRING> {
-    "${"            { interpolationDepth++; yybegin(YYINITIAL); return INTERPOLATION_START; }
+    "${"            { openInterpolation(); yybegin(YYINITIAL); return INTERPOLATION_START; }
     \"              { yybegin(YYINITIAL); return STRING; }
     \\[^\r\n]       { return STRING; }
     [^\"\\$\r\n]+   { return STRING; }
@@ -155,13 +217,13 @@ FloatNumber     = {DecInteger} {FracPart} {Exponent}? {DecimalSuffix}?
     {WhiteSpace}+                   { return WHITE_SPACE; }
 
     // Set literal start (must come before comment rules)
-    "#{"                            { if (interpolationDepth > 0) interpolationDepth++; return HASH_LBRACE; }
+    "#{"                            { openBrace(); return HASH_LBRACE; }
 
     // Block comment start
     "#*"                            { yybegin(S_BLOCK_COMMENT); return BLOCK_COMMENT; }
 
     // Line comments (# followed by anything except * or {)
-    "#" [^*{\r\n] [^\r\n]*         { return COMMENT; }
+    "#" [^*{\r\n] [^\r\n]*         { limitComment(); return COMMENT; }
     "#"                             { return COMMENT; }
 
     // String start
@@ -174,6 +236,7 @@ FloatNumber     = {DecInteger} {FracPart} {Exponent}? {DecimalSuffix}?
     {HexInteger}                    { return NUMBER; }
     {BinInteger}                    { return NUMBER; }
     {FloatNumber}                   { return NUMBER; }
+    {TypedInteger}                  { return NUMBER; }
     {DecInteger}                    { return NUMBER; }
 
     // Function names: identifier followed by ( with optional spaces
@@ -200,8 +263,9 @@ FloatNumber     = {DecInteger} {FracPart} {Exponent}? {DecimalSuffix}?
     "-="                            { return MINUS_EQ; }
     "*="                            { return STAR_EQ; }
     "/="                            { return SLASH_EQ; }
+    "..="                           { return DOT_DOT_EQ; }
     ".."                            { return DOT_DOT; }
-    "%{"                            { if (interpolationDepth > 0) interpolationDepth++; return PERCENT_LBRACE; }
+    "%{"                            { openBrace(); return PERCENT_LBRACE; }
 
     // Single-char operators
     "+"                             { return PLUS; }
@@ -230,10 +294,10 @@ FloatNumber     = {DecInteger} {FracPart} {Exponent}? {DecimalSuffix}?
     ")"                             { return RPAREN; }
     "["                             { return LBRACKET; }
     "]"                             { return RBRACKET; }
-    "{"                             { if (interpolationDepth > 0) interpolationDepth++; return LBRACE; }
-    "}"                             { if (interpolationDepth > 1) { interpolationDepth--; return RBRACE; }
-                                      if (interpolationDepth == 1) { interpolationDepth = 0; yybegin(S_STRING); return INTERPOLATION_END; }
-                                      return RBRACE; }
+    "{"                             { openBrace(); return LBRACE; }
+    "}"                             { if (!closeBrace()) return RBRACE;
+                                      yybegin(S_STRING);
+                                      return INTERPOLATION_END; }
 
     // Catch-all
     [^]                             { return BAD_CHARACTER; }

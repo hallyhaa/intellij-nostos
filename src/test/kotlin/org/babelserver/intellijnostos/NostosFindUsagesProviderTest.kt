@@ -18,7 +18,7 @@ class NostosFindUsagesProviderTest : BasePlatformTestCase() {
     // ==================== getType ====================
 
     fun testGetTypeFnDecl() {
-        myFixture.configureByText("test.nos", "fn add(x: Int): Int = x")
+        myFixture.configureByText("test.nos", "add(x: Int) -> Int = x")
         assertEquals("function", provider.getType(findNamedElement("add")!!))
     }
 
@@ -28,7 +28,7 @@ class NostosFindUsagesProviderTest : BasePlatformTestCase() {
     }
 
     fun testGetTypeExternDecl() {
-        myFixture.configureByText("test.nos", "extern fn printf(fmt: String): Int")
+        myFixture.configureByText("test.nos", "extern printf(fmt: String) -> Int from \"lib\"")
         assertEquals("extern function", provider.getType(findNamedElement("printf")!!))
     }
 
@@ -44,15 +44,15 @@ class NostosFindUsagesProviderTest : BasePlatformTestCase() {
 
     fun testGetTypeTraitDecl() {
         myFixture.configureByText("test.nos", """
-            trait Show {
-                fn show(self) -> String
-            }
+            trait Show
+                show(self) -> String
+            end
         """.trimIndent())
         assertEquals("trait", provider.getType(findNamedElement("Show")!!))
     }
 
     fun testGetTypeReactiveDecl() {
-        myFixture.configureByText("test.nos", "reactive Counter = 0")
+        myFixture.configureByText("test.nos", "reactive Counter = { value: Int }")
         assertEquals("reactive type", provider.getType(findNamedElement("Counter")!!))
     }
 
@@ -80,7 +80,7 @@ class NostosFindUsagesProviderTest : BasePlatformTestCase() {
     }
 
     fun testGetTypeParam() {
-        myFixture.configureByText("test.nos", "fn add(x: Int): Int = x")
+        myFixture.configureByText("test.nos", "add(x: Int) -> Int = x")
         assertEquals("parameter", provider.getType(findNamedElement("x")!!))
     }
 
@@ -97,19 +97,19 @@ class NostosFindUsagesProviderTest : BasePlatformTestCase() {
     // ==================== canFindUsagesFor ====================
 
     fun testCanFindUsagesForNamedElement() {
-        myFixture.configureByText("test.nos", "fn add(x: Int): Int = x")
+        myFixture.configureByText("test.nos", "add(x: Int) -> Int = x")
         assertTrue(provider.canFindUsagesFor(findNamedElement("add")!!))
     }
 
     // ==================== getDescriptiveName / getNodeText ====================
 
     fun testGetDescriptiveName() {
-        myFixture.configureByText("test.nos", "fn add(x: Int): Int = x")
+        myFixture.configureByText("test.nos", "add(x: Int) -> Int = x")
         assertEquals("add", provider.getDescriptiveName(findNamedElement("add")!!))
     }
 
     fun testGetNodeText() {
-        myFixture.configureByText("test.nos", "fn add(x: Int): Int = x")
+        myFixture.configureByText("test.nos", "add(x: Int) -> Int = x")
         assertEquals("add", provider.getNodeText(findNamedElement("add")!!, false))
     }
 

@@ -1,4 +1,4 @@
-template logged(f) = quote { println("calling"); f }
+template logged(fn) = quote { println("calling"); ~fn.body }
 
 @logged
-fn add(x, y) = x + y
+add(x, y) = x + y

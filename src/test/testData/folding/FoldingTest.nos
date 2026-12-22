@@ -6,11 +6,11 @@ multi-line comment *#</fold>
 # Note: stdlib sortBy requires Ord on element type
 # ============================================================</fold>
 
-fn add(x: Int, y: Int): Int = x + y
+add(x: Int, y: Int) -> Int = x + y
 
 # Single comment should NOT fold
 
-fn process(items: List[Int]): Int = <fold text='{...}'>{
+process(items: List[Int]) -> Int = <fold text='{...}'>{
     result = compute(items)
     result + 1
 }</fold>
@@ -23,20 +23,16 @@ last_destination(move) = <fold text='{...}'>{
 type Person = <fold text='{...}'>{ name: String,
   age: Int }</fold>
 
-trait Printable <fold text='{...}'>{
-    fn show(self) -> String
-}</fold>
-
-impl Printable for Person <fold text='{...}'>{
-    fn show(self) -> String = self.name
-}</fold>
+Person: Printable<fold text='...end'>
+    show(self) -> String = self.name
+end</fold>
 
 match x <fold text='{...}'>{
     Some(v) -> v,
     None -> 0
 }</fold>
 
-try compute() catch <fold text='{...}'>{
+try { compute() } catch <fold text='{...}'>{
     e -> handle(e)
 }</fold>
 
@@ -44,7 +40,7 @@ receive <fold text='{...}'>{
     msg -> process(msg)
 }</fold>
 
-test "example" <fold text='{...}'>{
+test "example" = <fold text='{...}'>{
     assert(1 + 1 == 2)
 }</fold>
 

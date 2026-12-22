@@ -1,3 +1,5 @@
-'hello world'
+main() = {
+    'hello world'
 
-'{"key": "value"}'
+    '{"key": "value"}'
+}

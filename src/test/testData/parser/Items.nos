@@ -1,0 +1,20 @@
+use stdlib.list.*
+use stdlib.map.{insert as put, get}
+use math.sqrt as root
+
+pub const LIMIT: Int = 255u8
+pub mvar cache: Map[String, List[Int]] = %{}
+
+type Id = Int
+type Handler = (Int, String) -> Bool
+pub type Tree[T: Eq + Hash] = Leaf | Node{left: Tree[T], private right: Tree[T]}
+
+Tree[T]: Show when T: Show + Eq
+    show(self) -> String = "tree"
+end
+
+extern sqlite(path: String) -> Handle from "sqlite"
+
+pub clamp[T: Ord](x: T, max: T = 10) when x > max -> T = max
+
+test "ranges" = [1..3].length() == 3 && not empty(x: 1)?

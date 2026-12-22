@@ -41,7 +41,7 @@ class NostosFoldingBuilder : FoldingBuilderEx(), DumbAware {
             type == NostosTypes.MODULE_DECL -> {
                 foldEndDelimited(node, document, descriptors)
             }
-            type == NostosTypes.COLON_IMPL_DECL -> {
+            type == NostosTypes.IMPL_DECL -> {
                 foldEndDelimited(node, document, descriptors)
             }
             type == NostosTypes.BLOCK_COMMENT -> {
@@ -186,7 +186,7 @@ class NostosFoldingBuilder : FoldingBuilderEx(), DumbAware {
             NostosTypes.MAP_EXPR, NostosTypes.MAP_PATTERN -> "%{...}"
             NostosTypes.SET_EXPR, NostosTypes.SET_PATTERN -> "#{...}"
             NostosTypes.LIST_EXPR, NostosTypes.LIST_PATTERN -> "[...]"
-            NostosTypes.MODULE_DECL, NostosTypes.COLON_IMPL_DECL -> "...end"
+            NostosTypes.MODULE_DECL, NostosTypes.IMPL_DECL -> "...end"
             else -> "{...}"
         }
     }
@@ -200,9 +200,6 @@ class NostosFoldingBuilder : FoldingBuilderEx(), DumbAware {
             NostosTypes.MATCH_BRACE_BODY,
             NostosTypes.TRY_BRACE_BODY,
             NostosTypes.RECEIVE_BRACE_BODY,
-            NostosTypes.TRAIT_BRACE_BODY,
-            NostosTypes.IMPL_BODY,
-            NostosTypes.RECORD_EXPR,
             NostosTypes.RECORD_TYPE_BODY,
             NostosTypes.VARIANT_FIELDS,
             NostosTypes.RECORD_PATTERN,

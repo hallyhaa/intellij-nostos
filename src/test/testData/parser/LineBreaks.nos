@@ -1,0 +1,8 @@
+main() = {
+    f = pick()
+    (a, b) = pair
+    items
+        .map(x => x + 1)
+        |> sum
+    -1
+}

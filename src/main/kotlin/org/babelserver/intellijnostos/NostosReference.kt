@@ -10,8 +10,8 @@ import org.babelserver.intellijnostos.psi.*
 
 /**
  * Reference from a ref_expr (identifier usage) to its declaration.
- * Resolves IDENTIFIER and FUNCTION_NAME tokens to fn_decl, bare_fn_decl,
- * var_decl, const_decl, mvar_decl, param, bare_param, etc.
+ * Resolves IDENTIFIER and FUNCTION_NAME tokens to fn_decl, var_decl,
+ * const_decl, mvar_decl, binding_decl, param, etc.
  */
 class NostosReference(element: PsiElement, private val nameText: String) :
     PsiReferenceBase<PsiElement>(element, TextRange(0, element.textLength)) {
@@ -74,32 +74,21 @@ class NostosReference(element: PsiElement, private val nameText: String) :
         while (scope != null && scope !is PsiFile) {
             when (scope) {
                 is NostosFnDecl -> addParams(scope.paramList, addNamed)
-                is NostosBareFnDecl -> addBareParams(scope.bareParamList, addNamed)
                 is NostosExternDecl -> addParams(scope.paramList, addNamed)
                 is NostosTemplateDecl -> addParams(scope.paramList, addNamed)
                 is NostosFnSignature -> addParams(scope.paramList, addNamed)
-                is NostosBackslashLambdaExpr -> {
-                    scope.lambdaParams?.let { lambdaParams ->
-                        for (child in lambdaParams.node.getChildren(null)) {
-                            if (child.elementType == NostosTypes.IDENTIFIER || child.elementType == NostosTypes.FUNCTION_NAME) {
-                                addRaw(child.text, child.psi, "parameter")
-                            }
-                        }
-                    }
+                is NostosLambdaExpr -> {
+                    addParams(scope.paramList, addNamed)
+                    scope.param?.let { (it as? NostosNamedElement)?.let(addNamed) }
                 }
-                is NostosFnLambdaExpr -> addParams(scope.paramList, addNamed)
                 is NostosBlockExpr -> {
                     for (child in scope.children) {
                         if (child.textOffset >= refOffset) break
                         if (child is NostosNamedElement) addNamed(child)
                     }
                 }
-                is NostosForExpr -> {
-                    val pattern = PsiTreeUtil.findChildOfType(scope, NostosPattern::class.java)
-                    addPatternBindings(pattern, addNamed)
-                }
-                is NostosBraceMatchArm, is NostosMatchArm -> {
-                    val pattern = PsiTreeUtil.findChildOfType(scope, NostosPattern::class.java)
+                is NostosForExpr, is NostosTryExpr, is NostosBraceMatchArm -> {
+                    val pattern = PsiTreeUtil.getChildOfType(scope, NostosPattern::class.java)
                     addPatternBindings(pattern, addNamed)
                 }
             }
@@ -125,13 +114,6 @@ class NostosReference(element: PsiElement, private val nameText: String) :
         }
     }
 
-    private fun addBareParams(bareParamList: NostosBareParamList?, add: (NostosNamedElement) -> Unit) {
-        if (bareParamList == null) return
-        for (param in bareParamList.bareParamList) {
-            (param as? NostosNamedElement)?.let(add)
-        }
-    }
-
     private fun addPatternBindings(pattern: PsiElement?, add: (NostosNamedElement) -> Unit) {
         if (pattern == null) return
         for (vp in PsiTreeUtil.findChildrenOfType(pattern, NostosVarPattern::class.java)) {
@@ -141,9 +123,9 @@ class NostosReference(element: PsiElement, private val nameText: String) :
 
     private fun iconFor(element: NostosNamedElement): javax.swing.Icon? {
         return when (element.node.elementType) {
-            NostosTypes.FN_DECL, NostosTypes.BARE_FN_DECL, NostosTypes.TEMPLATE_DECL -> PlatformIcons.FUNCTION_ICON
+            NostosTypes.FN_DECL, NostosTypes.TEMPLATE_DECL -> PlatformIcons.FUNCTION_ICON
             NostosTypes.EXTERN_DECL -> PlatformIcons.FUNCTION_ICON
-            NostosTypes.VAR_DECL, NostosTypes.MVAR_DECL, NostosTypes.PARAM, NostosTypes.BARE_PARAM -> PlatformIcons.VARIABLE_ICON
+            NostosTypes.VAR_DECL, NostosTypes.MVAR_DECL, NostosTypes.BINDING_DECL, NostosTypes.PARAM -> PlatformIcons.VARIABLE_ICON
             NostosTypes.CONST_DECL -> PlatformIcons.FIELD_ICON
             NostosTypes.MODULE_DECL -> PlatformIcons.PACKAGE_ICON
             else -> null
@@ -152,13 +134,14 @@ class NostosReference(element: PsiElement, private val nameText: String) :
 
     private fun typeTextFor(element: NostosNamedElement): String? {
         return when (element.node.elementType) {
-            NostosTypes.FN_DECL, NostosTypes.BARE_FN_DECL -> "function"
+            NostosTypes.FN_DECL -> "function"
             NostosTypes.EXTERN_DECL -> "extern"
             NostosTypes.TEMPLATE_DECL -> "template"
             NostosTypes.VAR_DECL -> "var"
             NostosTypes.MVAR_DECL -> "mvar"
             NostosTypes.CONST_DECL -> "const"
-            NostosTypes.PARAM, NostosTypes.BARE_PARAM -> "parameter"
+            NostosTypes.BINDING_DECL -> "value"
+            NostosTypes.PARAM -> "parameter"
             NostosTypes.MODULE_DECL -> "module"
             else -> null
         }
@@ -186,9 +169,6 @@ class NostosReference(element: PsiElement, private val nameText: String) :
                 is NostosFnDecl -> {
                     findInParamList(scope.paramList)?.let { return it }
                 }
-                is NostosBareFnDecl -> {
-                    findInBareParamList(scope.bareParamList)?.let { return it }
-                }
                 is NostosExternDecl -> {
                     findInParamList(scope.paramList)?.let { return it }
                 }
@@ -199,34 +179,17 @@ class NostosReference(element: PsiElement, private val nameText: String) :
                     findInParamList(scope.paramList)?.let { return it }
                 }
                 // Lambda params
-                is NostosBackslashLambdaExpr -> {
-                    scope.lambdaParams?.let { lambdaParams ->
-                        for (child in lambdaParams.node.getChildren(null)) {
-                            if ((child.elementType == NostosTypes.IDENTIFIER || child.elementType == NostosTypes.FUNCTION_NAME)
-                                && child.text == nameText
-                            ) return child.psi
-                        }
-                    }
-                }
-                is NostosFnLambdaExpr -> {
+                is NostosLambdaExpr -> {
                     findInParamList(scope.paramList)?.let { return it }
+                    scope.param?.let { findInParam(it) }?.let { return it }
                 }
-                // Block expression — look for bare_fn_decl and var/mvar/const before our position
+                // Block expression — look for local functions and bindings before our position
                 is NostosBlockExpr -> {
                     findDeclBefore(scope, from)?.let { return it }
                 }
-                // For-loop bindings
-                is NostosForExpr -> {
-                    val pattern = PsiTreeUtil.findChildOfType(scope, NostosPattern::class.java)
-                    findInPattern(pattern)?.let { return it }
-                }
-                // Match arm pattern bindings
-                is NostosBraceMatchArm -> {
-                    val pattern = PsiTreeUtil.findChildOfType(scope, NostosPattern::class.java)
-                    findInPattern(pattern)?.let { return it }
-                }
-                is NostosMatchArm -> {
-                    val pattern = PsiTreeUtil.findChildOfType(scope, NostosPattern::class.java)
+                // Bindings of a for loop, a catch or a match arm
+                is NostosForExpr, is NostosTryExpr, is NostosBraceMatchArm -> {
+                    val pattern = PsiTreeUtil.getChildOfType(scope, NostosPattern::class.java)
                     findInPattern(pattern)?.let { return it }
                 }
             }
@@ -235,21 +198,14 @@ class NostosReference(element: PsiElement, private val nameText: String) :
         return null
     }
 
-    private fun findInParamList(paramList: NostosParamList?): PsiElement? {
-        if (paramList == null) return null
-        for (param in paramList.paramList) {
-            if ((param as? NostosNamedElement)?.name == nameText) return param
-        }
-        return null
-    }
+    private fun findInParamList(paramList: NostosParamList?): PsiElement? =
+        paramList?.paramList?.firstNotNullOfOrNull { findInParam(it) }
 
-    private fun findInBareParamList(bareParamList: NostosBareParamList?): PsiElement? {
-        if (bareParamList == null) return null
-        for (param in bareParamList.bareParamList) {
-            if ((param as? NostosNamedElement)?.name == nameText) return param
+    /** The parameter itself, or the matching variable if the parameter destructures its value. */
+    private fun findInParam(param: NostosParam): PsiElement? =
+        if ((param as? NostosNamedElement)?.name == nameText) param else run {
+            findInPattern(PsiTreeUtil.getChildOfType(param, NostosPattern::class.java))
         }
-        return null
-    }
 
     private fun findInPattern(pattern: PsiElement?): PsiElement? {
         if (pattern == null) return null
@@ -268,9 +224,18 @@ class NostosReference(element: PsiElement, private val nameText: String) :
         for (child in block.children) {
             if (child.textOffset >= refOffset) break
             if (child is NostosNamedElement && child.name == nameText) return child
+            findDestructured(child)?.let { return it }
         }
         return null
     }
+
+    /** A variable in the pattern of a declaration such as `var (a, b) = pair`. */
+    private fun findDestructured(decl: PsiElement): PsiElement? =
+        if (decl is NostosVarDecl || decl is NostosBindingDecl) {
+            findInPattern(PsiTreeUtil.getChildOfType(decl, NostosPattern::class.java))
+        } else {
+            null
+        }
 
     /**
      * Resolve at file level — look for all top-level declarations.

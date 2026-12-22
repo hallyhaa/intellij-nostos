@@ -19,7 +19,7 @@ class NostosFileStatusIconPatcherTest : BasePlatformTestCase() {
     }
 
     private fun nostosFileWithStatus(status: String?): com.intellij.openapi.vfs.VirtualFile {
-        val file = myFixture.configureByText("a.nos", "fn main() = 1").virtualFile
+        val file = myFixture.configureByText("a.nos", "main() = 1").virtualFile
         val statuses = if (status == null) emptyList() else listOf(file.path to status)
         NostosFileStatusCache.getInstance(project).updateStatuses(statuses)
         return file

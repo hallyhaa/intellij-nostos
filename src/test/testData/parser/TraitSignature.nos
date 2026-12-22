@@ -2,7 +2,7 @@ trait Show
   show(self) -> String
 end
 
-trait Eq[T]
-  eq(self, other: T) -> Bool
-  neq(self, other: T) -> Bool
+trait Eq: Show
+  ==(self, other: Self) -> Bool
+  !=(self, other: Self) -> Bool = !(self == other)
 end

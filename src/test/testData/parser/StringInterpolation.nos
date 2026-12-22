@@ -1,1 +1,3 @@
-"hello ${name}"
+main() = {
+    "hello ${name}"
+}

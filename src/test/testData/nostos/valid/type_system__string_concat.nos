@@ -1,0 +1,9 @@
+# expect: hello world
+# String concatenation with typed bindings
+
+main() = {
+    a: String = "hello"
+    b: String = " world"
+    result: String = a ++ b
+    result
+}

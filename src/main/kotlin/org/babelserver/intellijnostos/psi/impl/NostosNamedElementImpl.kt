@@ -13,8 +13,9 @@ abstract class NostosNamedElementImpl(node: ASTNode) : ASTWrapperPsiElement(node
         // Try direct children first (works for fn_decl, type_decl, var_decl, etc.)
         val direct = node.findChildByType(NAME_TOKENS)
         if (direct != null) return direct.psi
-        // For bare_param: name is nested inside pattern tree
-        return findDeepNameToken(node)?.psi
+        // Params and bindings are named by the pattern they hold. Anything else
+        // without a name of its own (such as an operator method) has none.
+        return node.findChildByType(NostosTypes.PATTERN)?.let(::findDeepNameToken)?.psi
     }
 
     private fun findDeepNameToken(parent: ASTNode): ASTNode? {

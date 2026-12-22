@@ -1,0 +1,10 @@
+main() = {
+    x = = 1
+    items.each(item => {
+        y = ) 2
+        println(item)
+    })
+    println(x)
+}
+
+next() = 1

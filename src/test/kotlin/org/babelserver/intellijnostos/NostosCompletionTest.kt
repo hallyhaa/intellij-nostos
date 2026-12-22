@@ -11,7 +11,7 @@ class NostosCompletionTest : BasePlatformTestCase() {
         val lookups = myFixture.completeBasic()
         assertNotNull("Expected completion results", lookups)
         val texts = lookups.map { it.lookupString }
-        assertContainsElements(texts, "fn", "for", "false", "finally", "from")
+        assertContainsElements(texts, "for", "false", "finally", "from")
     }
 
     fun testKeywordCompletionMatch() {
@@ -20,7 +20,7 @@ class NostosCompletionTest : BasePlatformTestCase() {
         assertNotNull("Expected completion results", lookups)
         val texts = lookups.map { it.lookupString }
         assertContainsElements(texts, "spawn", "spawn_link", "spawn_monitor")
-        assertDoesntContain(texts, "fn", "if", "for")
+        assertDoesntContain(texts, "if", "for")
     }
 
     fun testAllKeywordsPresent() {
@@ -29,11 +29,11 @@ class NostosCompletionTest : BasePlatformTestCase() {
         assertNotNull("Expected completion results", lookups)
         val texts = lookups.map { it.lookupString }
         // Declarations
-        assertContainsElements(texts, "fn", "type", "trait", "impl", "module", "var", "const")
+        assertContainsElements(texts, "type", "trait", "module", "var", "const")
         // Control flow
         assertContainsElements(texts, "if", "match", "for", "while", "return")
         // Error handling
-        assertContainsElements(texts, "try", "catch", "throw")
+        assertContainsElements(texts, "try", "catch", "finally")
         // Concurrency
         assertContainsElements(texts, "spawn", "receive")
         // Literals
@@ -41,18 +41,18 @@ class NostosCompletionTest : BasePlatformTestCase() {
     }
 
     fun testKeywordInsertsSuffix() {
-        myFixture.configureByText("test.nos", "fn<caret>")
+        myFixture.configureByText("test.nos", "mva<caret>")
         myFixture.completeBasic()
-        // After inserting "fn", a space should follow
-        myFixture.checkResult("fn ")
+        // After inserting "mvar", a space should follow
+        myFixture.checkResult("mvar ")
     }
 
     // ==================== Symbol Completion ====================
 
     fun testFunctionCompletion() {
         myFixture.configureByText("test.nos", """
-            fn helper(x: Int): Int = x + 1
-            fn helpText(): String = "hi"
+            helper(x: Int) -> Int = x + 1
+            helpText() -> String = "hi"
             result = hel<caret>
         """.trimIndent())
         val lookups = myFixture.completeBasic()
@@ -99,7 +99,7 @@ class NostosCompletionTest : BasePlatformTestCase() {
 
     fun testParameterCompletion() {
         myFixture.configureByText("test.nos", """
-            fn compute(value: Int, valid: Bool): Int = val<caret>
+            compute(value: Int, valid: Bool) -> Int = val<caret>
         """.trimIndent())
         val lookups = myFixture.completeBasic()
         assertNotNull("Expected completion results", lookups)
@@ -111,7 +111,7 @@ class NostosCompletionTest : BasePlatformTestCase() {
         myFixture.configureByText("test.nos", """
             type Colour = Red | Green | Blue
             type Collection = Empty | Single
-            fn paint(c: Col<caret>)
+            paint(c: Col<caret>)
         """.trimIndent())
         val lookups = myFixture.completeBasic()
         assertNotNull("Expected completion results", lookups)
@@ -121,13 +121,13 @@ class NostosCompletionTest : BasePlatformTestCase() {
 
     fun testTraitCompletion() {
         myFixture.configureByText("test.nos", """
-            trait Printable {
-                fn show(self): String
-            }
-            trait Provable {
-                fn prove(self): Bool
-            }
-            fn display(p: Pr<caret>)
+            trait Printable
+                show(self) -> String
+            end
+            trait Provable
+                prove(self) -> Bool
+            end
+            display(p: Pr<caret>)
         """.trimIndent())
         val lookups = myFixture.completeBasic()
         assertNotNull("Expected completion results", lookups)
@@ -137,8 +137,8 @@ class NostosCompletionTest : BasePlatformTestCase() {
 
     fun testCrossFileCompletion() {
         myFixture.configureByText("helpers.nos", """
-            fn helper(): Int = 42
-            fn helpFormat(): String = "fmt"
+            helper() -> Int = 42
+            helpFormat() -> String = "fmt"
         """.trimIndent())
         myFixture.configureByText("main.nos", """
             result = hel<caret>
@@ -152,8 +152,8 @@ class NostosCompletionTest : BasePlatformTestCase() {
     fun testFileLevelDeclarationsAlwaysVisible() {
         myFixture.configureByText("test.nos", """
             result = lat<caret>
-            fn latitude(): Int = 0
-            fn lateral(): Int = 1
+            latitude() -> Int = 0
+            lateral() -> Int = 1
         """.trimIndent())
         val lookups = myFixture.completeBasic()
         // File-level declarations are visible regardless of position

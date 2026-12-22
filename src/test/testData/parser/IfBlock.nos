@@ -1,3 +1,5 @@
-if x > 0 { x } else { -x }
+main() = {
+    if x > 0 { x } else { -x }
 
-if done { result } else if pending { wait() } else { error() }
+    if done { result } else if pending { wait() } else { error() }
+}

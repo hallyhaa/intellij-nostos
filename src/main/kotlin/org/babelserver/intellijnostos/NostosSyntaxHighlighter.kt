@@ -35,20 +35,19 @@ class NostosSyntaxHighlighter : SyntaxHighlighterBase() {
 
     companion object {
         val KEYWORD_TOKENS: TokenSet = TokenSet.create(
-            NostosTypes.FN, NostosTypes.IF, NostosTypes.THEN, NostosTypes.ELSE,
-            NostosTypes.MATCH, NostosTypes.WITH, NostosTypes.TYPE_KW, NostosTypes.TRAIT,
+            NostosTypes.IF, NostosTypes.THEN, NostosTypes.ELSE,
+            NostosTypes.MATCH, NostosTypes.TYPE_KW, NostosTypes.TRAIT,
             NostosTypes.END, NostosTypes.USE, NostosTypes.PUB, NostosTypes.PRIVATE,
             NostosTypes.MODULE_KW, NostosTypes.IMPORT, NostosTypes.VAR, NostosTypes.MVAR,
-            NostosTypes.CONST, NostosTypes.FOR, NostosTypes.TO, NostosTypes.IN,
+            NostosTypes.CONST, NostosTypes.FOR, NostosTypes.TO,
             NostosTypes.WHILE, NostosTypes.DO, NostosTypes.BREAK, NostosTypes.CONTINUE,
             NostosTypes.RETURN, NostosTypes.SPAWN, NostosTypes.SPAWN_LINK,
             NostosTypes.SPAWN_MONITOR, NostosTypes.RECEIVE, NostosTypes.AFTER,
-            NostosTypes.TRY, NostosTypes.CATCH, NostosTypes.FINALLY, NostosTypes.THROW,
+            NostosTypes.TRY, NostosTypes.CATCH, NostosTypes.FINALLY,
             NostosTypes.PANIC, NostosTypes.WHEN, NostosTypes.TRUE, NostosTypes.FALSE,
             NostosTypes.SELF, NostosTypes.SELF_TYPE, NostosTypes.REACTIVE,
-            NostosTypes.DERIVING, NostosTypes.WHERE, NostosTypes.FORALL,
-            NostosTypes.EXTERN, NostosTypes.TEST, NostosTypes.QUOTE, NostosTypes.FROM,
-            NostosTypes.AS, NostosTypes.IMPL, NostosTypes.TEMPLATE
+            NostosTypes.NOT, NostosTypes.EXTERN, NostosTypes.TEST, NostosTypes.QUOTE, NostosTypes.FROM,
+            NostosTypes.AS, NostosTypes.TEMPLATE
         )
 
         val OPERATOR_TOKENS: TokenSet = TokenSet.create(
@@ -62,7 +61,7 @@ class NostosSyntaxHighlighter : SyntaxHighlighterBase() {
             NostosTypes.BANG_EQ, NostosTypes.AMP_AMP, NostosTypes.PIPE_PIPE,
             NostosTypes.STAR_STAR, NostosTypes.PLUS_EQ, NostosTypes.FAT_ARROW,
             NostosTypes.PIPE_GT, NostosTypes.MINUS_EQ, NostosTypes.STAR_EQ,
-            NostosTypes.SLASH_EQ, NostosTypes.DOT_DOT, NostosTypes.BACKSLASH,
+            NostosTypes.SLASH_EQ, NostosTypes.DOT_DOT, NostosTypes.DOT_DOT_EQ, NostosTypes.BACKSLASH,
             NostosTypes.HASH_LBRACE, NostosTypes.PERCENT_LBRACE
         )
 

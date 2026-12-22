@@ -28,7 +28,7 @@ class NostosLspFeaturesNoServerTest : BasePlatformTestCase() {
     }
 
     fun testHighlightUsagesFactoryNullWithoutServer() {
-        val file = myFixture.configureByText("a.nos", "fn main() = 1")
+        val file = myFixture.configureByText("a.nos", "main() = 1")
         val factory = NostosHighlightUsagesHandlerFactory()
         // No active server in the fixture, so the factory must decline.
         assertNull(factory.createHighlightUsagesHandler(myFixture.editor, file))
@@ -41,14 +41,14 @@ class NostosLspFeaturesNoServerTest : BasePlatformTestCase() {
     }
 
     fun testCodeVisionEmptyWithoutServer() {
-        val file = myFixture.configureByText("a.nos", "fn main() = 1")
+        val file = myFixture.configureByText("a.nos", "main() = 1")
         val provider = NostosReferencesCodeVisionProvider()
         val entries = provider.computeForEditor(myFixture.editor, file)
         assertTrue(entries.isEmpty())
     }
 
     fun testCallHierarchyTargetNullWithoutServer() {
-        myFixture.configureByText("a.nos", "fn main() = 1")
+        myFixture.configureByText("a.nos", "main() = 1")
         val provider = NostosCallHierarchyProvider()
         // getTarget reads from a DataContext; with no server it must not produce a target.
         val ctx = com.intellij.openapi.actionSystem.DataContext { null }
@@ -56,7 +56,7 @@ class NostosLspFeaturesNoServerTest : BasePlatformTestCase() {
     }
 
     fun testCommitToLiveActionDisabledWithoutServer() {
-        myFixture.configureByText("a.nos", "fn main() = 1")
+        myFixture.configureByText("a.nos", "main() = 1")
         val presentation = myFixture.testAction(NostosCommitToLiveAction())
         assertFalse(presentation.isEnabled)
     }
@@ -78,7 +78,7 @@ class NostosLspFeaturesNoServerTest : BasePlatformTestCase() {
     }
 
     fun testGotoDeclarationHandlerNullWithoutServer() {
-        val file = myFixture.configureByText("a.nos", "fn main() = unknown_symbol")
+        val file = myFixture.configureByText("a.nos", "main() = unknown_symbol")
         val offset = file.text.indexOf("unknown_symbol") + 2
         val handler = NostosLspGotoDeclarationHandler()
         assertNull(handler.getGotoDeclarationTargets(file.findElementAt(offset), offset, myFixture.editor))
@@ -93,7 +93,7 @@ class NostosLspFeaturesNoServerTest : BasePlatformTestCase() {
     fun testLspFormattingServiceDeclinesWithoutServer() {
         // Declining hands Reformat Code to the PSI formatter, so formatting
         // keeps working offline.
-        val file = myFixture.configureByText("a.nos", "fn main() = 1")
+        val file = myFixture.configureByText("a.nos", "main() = 1")
         assertFalse(NostosLspFormattingService().canFormat(file))
     }
 }

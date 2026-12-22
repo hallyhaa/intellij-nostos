@@ -1,0 +1,11 @@
+# expect: 30
+# Typed binding in nested blocks
+
+main() = {
+    outer: Int = 10
+    result: Int = {
+        inner: Int = 20
+        outer + inner
+    }
+    result
+}

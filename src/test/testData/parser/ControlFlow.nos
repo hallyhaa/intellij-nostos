@@ -1,5 +1,7 @@
-if x > 0 then x else -x
+main() = {
+    if x > 0 then x else -x
 
-while running do process(next())
+    while running { process(next()) }
 
-for item in items do println(item)
+    for i = 0 to 3 { println(i) }
+}

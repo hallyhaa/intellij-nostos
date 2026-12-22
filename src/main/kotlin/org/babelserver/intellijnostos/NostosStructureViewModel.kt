@@ -17,6 +17,5 @@ class NostosStructureViewModel(psiFile: PsiFile) : StructureViewModelBase(
                 && value !is org.babelserver.intellijnostos.psi.NostosTypeDecl
                 && value !is org.babelserver.intellijnostos.psi.NostosTraitDecl
                 && value !is org.babelserver.intellijnostos.psi.NostosImplDecl
-                && value !is org.babelserver.intellijnostos.psi.NostosColonImplDecl
     }
 }

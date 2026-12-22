@@ -1,0 +1,470 @@
+### invalid parse_ok
+)
+}
+
+/// Helper to check expression parsing succeeds.
+fn parse_expr_ok(source: &str) -> nostos_syntax::Expr {
+    let (result, errors) = parse_expr(source);
+    if !errors.is_empty() {
+        panic!(
+### invalid parse_expr_ok
+)
+}
+
+// =============================================================================
+// Literal Tests
+// =============================================================================
+
+mod literals {
+    use super::*;
+
+    #[test]
+    fn test_integers() {
+        parse_expr_ok(
+### valid test_integers
+main() = 0
+### valid test_integers
+main() = 1_000_000
+### valid test_hex_integers
+main() = 0xFF
+### valid test_hex_integers
+main() = 0x1A2B
+### valid test_hex_integers
+main() = 0xDEAD_BEEF
+### valid test_binary_integers
+main() = 0b1010
+### valid test_binary_integers
+main() = 0b1111_0000
+### valid test_binary_integers
+main() = 0b0
+### valid test_floats
+main() = 3.14
+### valid test_floats
+main() = 1.0
+### valid test_floats
+main() = 1.2e-10
+### valid test_floats
+main() = 2.5e10
+### valid test_strings
+main() = "hello world"
+### valid test_strings
+main() = ""
+### valid test_strings
+main() = "with\nescape"
+### valid test_chars
+main() = 'a'
+### valid test_chars
+main() = '\n'
+### valid test_chars
+main() = '\t'
+### valid test_chars
+main() = ' '
+### valid test_booleans
+main() = true
+### valid test_booleans
+main() = false
+### valid test_unit
+main() = ()
+### valid test_variables
+main() = x
+### valid test_variables
+main() = foo
+### valid test_variables
+main() = _private
+### valid test_variables
+main() = camelCase
+### valid test_arithmetic
+main() = 1 + 2
+### valid test_arithmetic
+main() = 3 - 4
+### valid test_arithmetic
+main() = 5 * 6
+### valid test_arithmetic
+main() = 7 / 8
+### valid test_arithmetic
+main() = 9 % 10
+### valid test_arithmetic
+main() = 2 ** 10
+### valid test_precedence
+main() = 2 + 3 * 4
+### valid test_comparison
+main() = a == b
+### valid test_comparison
+main() = a != b
+### valid test_comparison
+main() = a < b
+### valid test_comparison
+main() = a > b
+### valid test_comparison
+main() = a <= b
+### valid test_comparison
+main() = a >= b
+### valid test_logical
+main() = a && b
+### valid test_logical
+main() = a || b
+### valid test_logical
+main() = !a
+### valid test_unary
+main() = -x
+### valid test_unary
+main() = !flag
+### valid test_unary
+main() = --x
+### valid test_string_concat
+main() = "hello" ++ " world"
+### valid test_pipe_operator
+main() = x |> f
+### valid test_pipe_operator
+main() = x |> f |> g
+### valid test_pipe_operator
+main() = data |> filter(p) |> map(f)
+### valid test_function_call
+main() = f()
+### valid test_function_call
+main() = f(x)
+### valid test_function_call
+main() = f(x, y)
+### valid test_function_call
+main() = f(1, 2, 3)
+### valid test_method_call
+main() = x.foo()
+### valid test_method_call
+main() = x.foo(y)
+### valid test_method_call
+main() = x.foo().bar()
+### valid test_field_access
+main() = point.x
+### valid test_field_access
+main() = a.b.c
+### valid test_index
+main() = arr[0]
+### valid test_index
+main() = matrix[i][j]
+### valid test_try_operator
+main() = readFile()?
+### valid test_try_operator
+main() = parseJson(data)?
+### valid test_try_operator
+main() = foo()?.bar()?
+### valid test_tuples
+main() = (1, 2)
+### valid test_tuples
+main() = (a, b, c)
+### valid test_lists
+main() = []
+### valid test_lists
+main() = [1]
+### valid test_lists
+main() = [1, 2, 3]
+### valid test_lists
+main() = [head | tail]
+### valid test_map_literals
+main() = %{}
+### valid test_map_literals
+main() = %{"key": value}
+### valid test_map_literals
+main() = %{"a": 1, "b": 2}
+### valid test_set_literals
+main() = #{}
+### valid test_set_literals
+main() = #{1}
+### valid test_set_literals
+main() = #{1, 2, 3}
+### valid test_records
+main() = Point(3.0, 4.0)
+### valid test_records
+main() = Point(x: 3.0, y: 4.0)
+### valid test_lambda
+main() = x => x * 2
+### valid test_lambda
+main() = (a, b) => a + b
+### valid test_lambda
+main() = () => 42
+### valid test_if_expr
+main() = if true then 1 else 2
+### valid test_if_expr
+main() = if a > b then a else b
+### valid test_match_expr
+main() = match x { 0 -> zero, 1 -> one, _ -> many }
+### valid test_match_expr
+main() = match opt { Some(v) -> v, None -> default }
+### valid test_match_with_guard
+main() = match n { n when n > 0 -> positive, _ -> non_positive }
+### valid test_match_brace_style
+main() = match x { Some(n) -> n, None -> 0 }
+### valid test_match_comma_separators
+main() = match x { A -> 1, B -> 2, C -> 3 }
+### valid test_match_comma_separators
+main() = match x { A -> 1, B -> 2, }
+### valid test_match_comma_separators
+main() = match x { A -> 1, B -> 2 }
+### valid test_lambda_with_match_comma
+main() = x => match x { Some(n) -> n, None -> 0 }
+### valid test_lambda_with_match_comma
+main() = { f = x => match x { A -> 1, B -> 2 }; f(A) }
+### valid test_block_expr
+main() = { x }
+### valid test_block_expr
+main() = { x = 1, x + 1 }
+### valid test_grouped
+main() = (1 + 2) * 3
+### valid test_grouped
+main() = ((a))
+### valid test_try_catch
+main() = try { riskyOp() } catch { Error(e) -> handleError(e) }
+### valid test_try_catch_finally
+main() = try { openFile() } catch { Error(e) -> logError(e) } finally { cleanup() }
+### valid test_do_block
+main() = { x = getLine(); print(x) }
+### valid test_spawn
+main() = spawn(worker)
+### valid test_spawn_link
+main() = spawn_link(worker)
+### valid test_spawn_monitor
+main() = spawn_monitor(worker)
+### valid test_spawn_lambda
+main() = spawn(() => println(x))
+### valid test_send
+main() = pid <- msg
+### valid test_send
+main() = pid <- 42
+### valid test_send
+main() = pid <- Inc(self())
+### valid test_receive_simple
+main() = receive { msg -> handle(msg) }
+### valid test_receive_patterns
+main() = receive { Inc(sender) -> incr(), Dec(sender) -> decr() }
+### valid test_receive_with_timeout
+main() = receive { msg -> handle(msg), after 5000 -> timeout() }
+### valid test_wildcard
+_ = 5
+### valid test_simple_binding
+x = 5
+### valid test_mutable_binding
+var x = 5
+### valid test_unit_pattern
+() = getUnit()
+### valid test_literal_patterns
+0 = getZero()
+### valid test_literal_patterns
+true = getTrue()
+### valid test_literal_patterns
+"hello" = getString()
+### valid test_literal_patterns
+'a' = getChar()
+### valid test_tuple_destructure
+(a, b) = getTuple()
+### valid test_tuple_destructure
+(x, y, z) = getTriple()
+### valid test_record_destructure
+{x, y} = point
+### valid test_record_destructure_named
+{name: n, age: a} = person
+### valid test_list_destructure
+[h | t] = items
+### valid test_list_destructure
+[a, b | rest] = items
+### valid test_empty_list_pattern
+[] = emptyList
+### valid test_variant_destructure
+Some(value) = maybeValue
+### valid test_variant_destructure
+None = nothing
+### valid test_variant_named_fields
+Circle{radius: r} = shape
+### valid test_pin_pattern
+^expected = getValue()
+### valid test_or_pattern
+main() = match x { 0 | 1 | 2 -> small, _ -> large }
+### valid test_nested_patterns
+Some((a, b)) = nestedOpt
+### valid test_nested_patterns
+(Some(x), None) = pair
+### valid test_simple_function
+add(a, b) = a + b
+### valid test_function_with_literals
+fib(0) = 0
+### valid test_function_with_literals
+fib(1) = 1
+### valid test_function_with_guard
+abs(n) when n >= 0 = n
+### valid test_function_with_return_type
+length(p: Point) -> Float = sqrt(p.x)
+### valid test_function_pattern_matching
+unwrap(Some(x)) = x
+### valid test_function_pattern_matching
+unwrap(None) = error(msg)
+### valid test_list_pattern_function
+sum([]) = 0
+### valid test_list_pattern_function
+sum([h | t]) = h + sum(t)
+### valid test_unit_function
+noop() = ()
+### valid test_record_type
+type Point = {x: Float, y: Float}
+### valid test_mutable_record_type
+var type Buffer = {data: Int, len: Int}
+### valid test_variant_type
+type Option[T] = None | Some(T)
+### valid test_variant_with_pipe
+type Option[T] = | None | Some(T)
+### valid test_result_type
+type Result[T, E] = Ok(T) | Err(E)
+### valid test_recursive_type
+type List[T] = Nil | Cons(T, List[T])
+### valid test_variant_named_fields
+type Shape = Circle{radius: Float} | Rectangle{width: Float, height: Float}
+### valid test_constrained_type_params
+type Set[T: Eq + Hash] = {items: List[T]}
+### valid test_private_field
+type Account = {private balance: Float, name: String}
+### valid test_type_alias
+type Handler = (Request) -> Response
+### valid test_unit_type
+type Unit = ()
+### valid test_simple_trait
+trait Show show(self) -> String end
+### valid test_trait_with_default
+trait Eq ==(self, other) -> Bool !=(self, other) = !(self == other) end
+### valid test_trait_implementation
+Point: Show show(self) = self.x end
+### valid test_simple_module
+module Geometry type Point = {x: Float, y: Float} end
+### valid test_use_statement
+use Geometry.{Point, distance}
+### valid test_use_all
+use Geometry.*
+### valid test_simple_test
+test "addition works" = { check(1 + 1 == 2) }
+### valid test_test_with_block
+test "complex test" = { x = setup(), result = compute(x), check(result) }
+### valid test_extern_type
+extern type File
+### valid test_extern_function
+extern open(path: String) -> File from "libc"
+### valid test_method_chaining
+main() = items.filter(x => x > 0).map(square).take(10)
+### valid test_pipeline_processing
+main() = data |> parse() |> validate() |> transform()
+### valid test_mvar_basic
+mvar counter: Int = 0
+### valid test_mvar_public
+pub mvar counter: Int = 0
+### valid test_mvar_with_expr
+mvar total: Int = 1 + 2 + 3
+### valid test_mvar_list_type
+mvar items: List[String] = []
+### valid test_multiple_mvars
+mvar a: Int = 0
+mvar b: String = "hello"
+### invalid test_receive_bad_syntax_gives_helpful_error
+main() = [1,2,3].map(pp => receive(pp))
+### invalid test_receive_top_level_bad_syntax
+main() = receive(42)
+### invalid paren_in_block_is_missing_at_end_of_its_line
+f(xs) = {
+    y = g(xs
+    y + 1
+}
+
+main() = f(1)
+### invalid bracket_in_block_is_missing_at_end_of_its_line
+main() = {
+    xs = [1, 2, 3
+    xs.length()
+}
+### invalid paren_open_to_end_of_file_is_missing_at_end_of_its_line
+scale(xs, factor) = xs.map(x => (x * factor, x)
+
+main() = {
+    ys = scale([1, 2, 3], 10)
+    ys.length()
+}
+### invalid paren_in_match_arm_is_missing_at_end_of_the_arm
+labels(xs) = xs.map(n => {
+    match n % 3 {
+        0 -> "fizz" ++ show(n
+        _ -> show(n)
+    }
+})
+
+main() = labels([1, 2, 3]).length()
+### invalid brace_open_to_end_of_file_is_missing_after_the_body
+f() = {
+    x = 1
+    x + 1
+
+main() = f()
+### invalid earliest_suspect_is_blamed_when_several_are_open
+main() = {
+    a = f(1
+    b = g(2
+    a
+}
+### invalid closer_of_wrong_kind_on_a_later_line_means_missing_before_it
+f() = {
+    y = g(1,
+        2
+}
+
+main() = f()
+### invalid closer_of_wrong_kind_on_the_same_line_is_the_mistake
+main() = {
+    x = (1 + 2]
+    x
+}
+### invalid stray_closer_keeps_the_parsers_own_error
+main() = 1)
+### invalid parse_expr_reports_missing_paren_at_the_end
+foo(1, bar(2)
+### invalid missing_closer_at_end_of_file_without_newline_is_after_the_last_token
+main() = {
+    x = [1, 2
+### invalid missing_closer_before_a_non_ascii_character_covers_the_whole_character
+main() = {
+    x = foo(1u{a0}
+    x
+}
+### invalid body_without_indentation_blames_the_unclosed_paren
+main() = {
+println("a")
+x = foo(1
+println("b")
+}
+### invalid wrong_closer_on_the_same_line_in_a_body_without_indentation
+main() = {
+x = (1 + 2]
+x
+}
+### invalid tab_indented_body_under_space_indented_line
+main() = {
+    xs.each(x => {
+		foo(x
+		x
+    })
+}
+### invalid closer_that_closes_an_indentation_suspect_does_not_blame_it
+main() = {
+    r = foo(1,
+    [2, 3)
+    r
+}
+### invalid extra_closer_inside_a_block_keeps_the_parsers_own_error
+main() = {
+    x = foo(1))
+    x
+}
+### valid multiline_arguments_still_parse
+main() = {
+    xs = [1, 2,
+          3]
+    total = xs.fold(0, (acc, x) =>
+        acc + x)
+    total
+}
+### valid multiline_arguments_still_parse
+main() = foo(
+    1,
+    2
+)
