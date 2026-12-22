@@ -19,6 +19,8 @@
             a "Clear Nostos module caches" option in File | Invalidate Caches</li>
         <li>Plugin errors and UI freezes are now reported through JetBrains Marketplace
             instead of GitHub issues</li>
+        <li>The language server is restarted automatically after a crash, and can be
+            restarted manually with Tools | Nostos | Restart Language Server</li>
     </ul>
     <p><i>Fixes</i></p>
     <ul>
@@ -247,6 +249,14 @@
             class="org.babelserver.intellijnostos.lsp.NostosClearCacheAction"
             text="Clear Module Cache"
             description="Delete the Nostos module caches, forcing a full recompile on next engine startup">
+            <add-to-group group-id="Nostos.Tools" anchor="last"/>
+        </action>
+        <!--suppress PluginXmlI18n -->
+        <action
+            id="Nostos.RestartLsp"
+            class="org.babelserver.intellijnostos.lsp.NostosRestartLspAction"
+            text="Restart Language Server"
+            description="Stop the Nostos language server and start it again">
             <add-to-group group-id="Nostos.Tools" anchor="last"/>
         </action>
     </actions>

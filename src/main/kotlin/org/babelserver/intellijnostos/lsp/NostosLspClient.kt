@@ -72,6 +72,11 @@ class NostosLspClient(private val project: Project) : LanguageClient {
             path to status
         }
         log.debug("File status update: ${statuses.size} files")
+        applyFileStatuses(statuses)
+    }
+
+    /** Replaces the live-system statuses of all files (path to status) and repaints their icons. */
+    internal fun applyFileStatuses(statuses: List<Pair<String, String>>) {
         // Only repaint when the statuses actually changed.
         if (NostosFileStatusCache.getInstance(project).updateStatuses(statuses)) {
             val hasDirty = statuses.any { it.second == "dirty" }

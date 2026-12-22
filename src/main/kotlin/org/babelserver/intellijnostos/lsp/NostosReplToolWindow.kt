@@ -116,7 +116,10 @@ class NostosReplToolWindowFactory : ToolWindowFactory, DumbAware {
         val rootType = com.intellij.ide.scratch.RootType.findByClass(NostosReplRootType::class.java)
         ConsoleHistoryController(rootType, "nostos-repl", console).install()
 
-        NostosLspServerManager.getInstance(project).startIfNeeded(notifyIfMissing = false)
+        // Off the EDT, since starting blocks on the initialise handshake.
+        ApplicationManager.getApplication().executeOnPooledThread {
+            NostosLspServerManager.getInstance(project).startIfNeeded(notifyIfMissing = false)
+        }
 
         val contentManager = toolWindow.contentManager
         val content = ContentFactory.getInstance().createContent(
@@ -187,7 +190,7 @@ private class NostosReplExecuteHandler(private val project: Project) : BaseConso
         if (expression.isEmpty()) return
         val future = NostosLspServerManager.getInstance(project).executeCommand("nostos.eval", listOf(expression))
         if (future == null) {
-            printBelowEcho(console, "The Nostos language server is not running. Open a Nostos project to start it.", ConsoleViewContentType.ERROR_OUTPUT)
+            printBelowEcho(console, "The Nostos language server is not running. If it does not start shortly, use Tools | Nostos | Restart Language Server.", ConsoleViewContentType.ERROR_OUTPUT)
             return
         }
         future.whenComplete { response, error ->

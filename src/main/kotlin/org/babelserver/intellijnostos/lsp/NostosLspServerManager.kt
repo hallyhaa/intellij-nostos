@@ -1,6 +1,8 @@
 package org.babelserver.intellijnostos.lsp
 
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
 import com.intellij.ide.BrowserUtil
+import com.intellij.ide.actions.ShowLogAction
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
@@ -17,6 +19,9 @@ import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
+import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
@@ -29,6 +34,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
 import com.intellij.util.Alarm
+import com.intellij.util.concurrency.AppExecutorUtil
 import org.babelserver.intellijnostos.NostosDiagnosticsCache
 import org.babelserver.intellijnostos.NostosFileType
 import org.babelserver.intellijnostos.settings.NostosAppSettings
@@ -38,23 +44,74 @@ import org.eclipse.lsp4j.launch.LSPLauncher
 import org.eclipse.lsp4j.services.LanguageServer
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 @Service(Service.Level.PROJECT)
 class NostosLspServerManager(private val project: Project) : Disposable {
 
     private val log = Logger.getInstance(NostosLspServerManager::class.java)
-    private var process: Process? = null
-    private var server: LanguageServer? = null
-    private var client: NostosLspClient? = null
-    private var initialized = false
-    private val openFiles = mutableSetOf<String>()
+
+    private enum class State {
+        /** Not running. [startIfNeeded] may start it. */
+        STOPPED,
+
+        /** The process is being spawned, or the initialise handshake is under way. */
+        STARTING,
+
+        RUNNING,
+
+        /** Crashed, with a new start scheduled. */
+        RESTARTING,
+
+        /** Crashed too often. Only an explicit [restart] leaves this state. */
+        FAILED,
+
+        DISPOSED,
+    }
+
+    /** Everything that belongs to one server process. */
+    private class Session(
+        val process: Process,
+        val client: NostosLspClient,
+        val server: LanguageServer,
+        val listeners: Disposable,
+    )
+
+    /**
+     * Guards [state], [session], [generation], [pendingRestart] and
+     * [restartPolicy]. Held only for short state transitions, never while
+     * waiting for the server, so that the EDT can take it.
+     */
+    private val lock = Any()
+
+    @Volatile
+    private var state = State.STOPPED
+
+    @Volatile
+    private var session: Session? = null
+
+    /**
+     * Identifies the current start attempt. It changes on every start and every
+     * stop, which is how a late callback from an earlier process is recognised
+     * and how a deliberate stop is told apart from a crash.
+     */
+    private var generation = 0
+    private var pendingRestart: ScheduledFuture<*>? = null
+    private val restartPolicy = NostosLspRestartPolicy()
+
+    private val isRunning: Boolean get() = state == State.RUNNING
+    private val server: LanguageServer? get() = session?.server
+
+    private val openFiles: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /**
      * Whether the server negotiated incremental document sync at initialise.
      * When true we send ranged edits; otherwise we resend the whole document.
      */
+    @Volatile
     private var incrementalSync = false
 
     /** Per-document LSP version, keyed by URI. Reset when the server stops. */
@@ -73,128 +130,250 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     private val changeDebounce by changeDebounceLazy
 
     /** Workspace root last handed to nostos-lsp, reused when restarting. */
+    @Volatile
     private var lastLspRoot: String? = null
-
-    /** Holds the editor/VFS listeners so a restart can dispose and re-register them. */
-    private var listenersDisposable: Disposable? = null
 
     var diagnosticsListener: ((PublishDiagnosticsParams) -> Unit)? = null
         set(value) {
             field = value
-            client?.diagnosticsHandler = value
+            session?.client?.diagnosticsHandler = value
         }
 
     /**
-     * Starts the language server if it is not already running.
+     * Starts the language server if it is stopped. Does nothing while it is
+     * running, starting or waiting to be restarted after a crash, nor once
+     * automatic restarts have been given up. The annotator calls this on every
+     * pass, so it must not bypass the restart delays.
+     *
+     * Blocks on the initialise handshake, so call it off the EDT.
      *
      * @param notifyIfMissing when true, a warning notification is shown if nostos
      *   or nostos-lsp cannot be located. Callers pass false for projects without
      *   Nostos files to avoid pestering unrelated projects.
      * @param lspRoot the workspace root to hand to nostos-lsp (the directory
-     *   containing nostos.toml). Falls back to the project base path when null.
+     *   containing nostos.toml). When null, the previous root is reused, or the
+     *   root is looked up from the project's manifests.
      */
     fun startIfNeeded(notifyIfMissing: Boolean = true, lspRoot: String? = null) {
-        if (initialized) return
+        val attempt = synchronized(lock) {
+            if (state != State.STOPPED) return
+            beginStart()
+        }
+        launch(attempt, notifyIfMissing, lspRoot)
+    }
+
+    /** Claims the right to start a server. Call with [lock] held. */
+    private fun beginStart(): Int {
+        state = State.STARTING
+        return ++generation
+    }
+
+    /** Returns to [State.STOPPED] when a start was given up before any process was spawned. */
+    private fun abandonStart(attempt: Int) = synchronized(lock) {
+        if (generation == attempt) state = State.STOPPED
+    }
+
+    /**
+     * Runs the start sequence for [attempt]. Non-cancellable, because an
+     * annotator pass cancelled by typing must not count as a failed start.
+     */
+    private fun launch(attempt: Int, notifyIfMissing: Boolean, lspRoot: String?) {
+        ProgressManager.getInstance().executeNonCancelableSection {
+            var process: Process? = null
+            try {
+                val lspPath = findUsableLsp(notifyIfMissing)
+                if (lspPath == null) {
+                    abandonStart(attempt)
+                    return@executeNonCancelableSection
+                }
+                val rootDir = lspRoot ?: lastLspRoot ?: defaultLspRoot()
+                lastLspRoot = rootDir
+                log.info("Starting nostos-lsp: $lspPath (root: $rootDir)")
+                process = ProcessBuilder(lspPath)
+                    .directory(File(rootDir ?: "."))
+                    .redirectErrorStream(false)
+                    .start()
+                connect(attempt, process, rootDir)
+            } catch (e: Exception) {
+                process?.destroyForcibly()
+                recoverFromCrash(attempt, "nostos-lsp failed to start", e)
+            }
+        }
+    }
+
+    private fun defaultLspRoot(): String? {
+        val basePath = project.basePath ?: return null
+        return NostosProjectRoot.choose(NostosProjectRoot.findManifests(File(basePath)), basePath)
+    }
+
+    /** Locates nostos-lsp, or returns null (after notifying the user if asked to) when it cannot be used. */
+    private fun findUsableLsp(notifyIfMissing: Boolean): String? {
         val lspPath = when (val lookup = resolveLspExecutable()) {
             is LspLookup.Found -> lookup.path
             is LspLookup.LspMissing -> {
                 log.info("nostos found in ${lookup.nostosDir}, but no nostos-lsp beside it")
                 if (notifyIfMissing) notifyLspMissing(lookup.nostosDir)
-                return
+                return null
             }
             LspLookup.NostosMissing -> {
                 log.info("No nostos installation found; LSP features disabled")
                 if (notifyIfMissing) notifyNostosMissing()
-                return
+                return null
             }
         }
 
-        if (!checkMinimumVersion()) return
-
-        val rootDir = lspRoot ?: lastLspRoot ?: project.basePath
-        lastLspRoot = rootDir
-        log.info("Starting nostos-lsp: $lspPath (root: $rootDir)")
-
-        try {
-            val processBuilder = ProcessBuilder(lspPath)
-                .directory(File(rootDir ?: "."))
-                .redirectErrorStream(false)
-            process = processBuilder.start()
-            drainStderr(process!!)
-
-            val lspClient = NostosLspClient(project)
-            lspClient.diagnosticsHandler = diagnosticsListener
-            client = lspClient
-
-            val launcher = LSPLauncher.createClientLauncher(
-                lspClient,
-                process!!.inputStream,
-                process!!.outputStream
-            )
-            server = launcher.remoteProxy
-            launcher.startListening()
-
-            val initParams = InitializeParams().apply {
-                // nostos-lsp is single-root, so we hand it one folder. workspaceFolders
-                // replaces the deprecated rootUri; the server reads either, preferring
-                // rootUri and falling back to the first workspace folder.
-                workspaceFolders = rootDir?.let {
-                    // Same URI spelling as the per-file requests, so a server
-                    // that prefix-matches document URIs against the root agrees.
-                    listOf(WorkspaceFolder(NostosLspUri.of(it), File(it).name))
-                }
-                capabilities = ClientCapabilities().apply {
-                    textDocument = TextDocumentClientCapabilities().apply {
-                        synchronization = SynchronizationCapabilities().apply {
-                            this.didSave = true
-                            this.willSave = false
-                            dynamicRegistration = false
-                        }
-                        publishDiagnostics = PublishDiagnosticsCapabilities()
-                        completion = CompletionCapabilities()
-                        signatureHelp = SignatureHelpCapabilities()
-                        hover = HoverCapabilities()
-                        definition = DefinitionCapabilities()
-                        references = ReferencesCapabilities()
-                        rename = RenameCapabilities().apply { prepareSupport = true }
-                        semanticTokens = SemanticTokensCapabilities().apply {
-                            requests = SemanticTokensClientCapabilitiesRequests().apply {
-                                full = org.eclipse.lsp4j.jsonrpc.messages.Either.forLeft(true)
-                            }
-                            tokenTypes = listOf("namespace", "type", "function", "variable", "parameter", "property", "enumMember", "keyword", "string", "number", "operator", "comment", "method", "struct", "enum", "interface", "typeParameter")
-                            tokenModifiers = listOf("declaration", "definition")
-                            formats = listOf(TokenFormat.Relative)
-                        }
-                        inlayHint = InlayHintCapabilities()
-                    }
-                    workspace = WorkspaceClientCapabilities().apply {
-                        didChangeWatchedFiles = DidChangeWatchedFilesCapabilities()
-                    }
-                    window = WindowClientCapabilities().apply {
-                        workDoneProgress = true
-                    }
-                }
-            }
-
-            server!!.initialize(initParams).thenAccept { result ->
-                log.info("LSP initialized: ${result.capabilities}")
-                incrementalSync = isIncrementalSync(result.capabilities?.textDocumentSync)
-                server!!.initialized(InitializedParams())
-                initialized = true
-                notifyOpenFiles()
-            }.get(10, TimeUnit.SECONDS)
-
-            setupListeners()
-        } catch (e: Exception) {
-            log.warn("Failed to start nostos-lsp", e)
-            stopServer()
-        }
+        return if (checkMinimumVersion()) lspPath else null
     }
 
-    private fun setupListeners() {
-        val disposable = Disposer.newDisposable("NostosLspListeners")
+    /**
+     * Performs the LSP handshake with a freshly spawned [process] and puts it
+     * into service. Returns quietly when [attempt] was superseded meanwhile.
+     */
+    private fun connect(attempt: Int, process: Process, rootDir: String?) {
+        val lspClient = NostosLspClient(project)
+        lspClient.diagnosticsHandler = diagnosticsListener
+        val launcher = LSPLauncher.createClientLauncher(lspClient, process.inputStream, process.outputStream)
+        val newSession = Session(
+            process,
+            lspClient,
+            launcher.remoteProxy,
+            Disposer.newDisposable("NostosLspListeners"),
+        )
+        val current = synchronized(lock) {
+            (generation == attempt).also { if (it) session = newSession }
+        }
+        if (!current) {
+            process.destroyForcibly()
+            return
+        }
+
+        drainStderr(process)
+        launcher.startListening()
+
+        val initParams = InitializeParams().apply {
+            // nostos-lsp is single-root, so we hand it one folder. workspaceFolders
+            // replaces the deprecated rootUri; the server reads either, preferring
+            // rootUri and falling back to the first workspace folder.
+            workspaceFolders = rootDir?.let {
+                // Same URI spelling as the per-file requests, so a server
+                // that prefix-matches document URIs against the root agrees.
+                listOf(WorkspaceFolder(NostosLspUri.of(it), File(it).name))
+            }
+            capabilities = ClientCapabilities().apply {
+                textDocument = TextDocumentClientCapabilities().apply {
+                    synchronization = SynchronizationCapabilities().apply {
+                        this.didSave = true
+                        this.willSave = false
+                        dynamicRegistration = false
+                    }
+                    publishDiagnostics = PublishDiagnosticsCapabilities()
+                    completion = CompletionCapabilities()
+                    signatureHelp = SignatureHelpCapabilities()
+                    hover = HoverCapabilities()
+                    definition = DefinitionCapabilities()
+                    references = ReferencesCapabilities()
+                    rename = RenameCapabilities().apply { prepareSupport = true }
+                    semanticTokens = SemanticTokensCapabilities().apply {
+                        requests = SemanticTokensClientCapabilitiesRequests().apply {
+                            full = org.eclipse.lsp4j.jsonrpc.messages.Either.forLeft(true)
+                        }
+                        tokenTypes = listOf("namespace", "type", "function", "variable", "parameter", "property", "enumMember", "keyword", "string", "number", "operator", "comment", "method", "struct", "enum", "interface", "typeParameter")
+                        tokenModifiers = listOf("declaration", "definition")
+                        formats = listOf(TokenFormat.Relative)
+                    }
+                    inlayHint = InlayHintCapabilities()
+                }
+                workspace = WorkspaceClientCapabilities().apply {
+                    didChangeWatchedFiles = DidChangeWatchedFilesCapabilities()
+                }
+                window = WindowClientCapabilities().apply {
+                    workDoneProgress = true
+                }
+            }
+        }
+
+        // A process that dies during the handshake never answers, so wait for
+        // whichever comes first.
+        val initialisation = newSession.server.initialize(initParams)
+        CompletableFuture.anyOf(initialisation, process.onExit()).get(INITIALISE_TIMEOUT_S, TimeUnit.SECONDS)
+        if (!initialisation.isDone) {
+            throw IOException("nostos-lsp exited with code ${process.exitValue()} during initialisation")
+        }
+        val capabilities = initialisation.get().capabilities
+        log.info("LSP initialized: $capabilities")
+        newSession.server.initialized(InitializedParams())
+
+        synchronized(lock) {
+            if (generation != attempt) return
+            incrementalSync = isIncrementalSync(capabilities?.textDocumentSync)
+            setupListeners(newSession.listeners)
+            state = State.RUNNING
+        }
+        process.onExit().thenAcceptAsync(
+            { recoverFromCrash(attempt, "nostos-lsp exited unexpectedly with code ${it.exitValue()}") },
+            AppExecutorUtil.getAppExecutorService(),
+        )
+        notifyOpenFiles()
+    }
+
+    /**
+     * Cleans up after the server of [attempt] died or failed to start, and
+     * schedules a new start unless it has crashed too often. Does nothing when
+     * the server was stopped deliberately.
+     */
+    private fun recoverFromCrash(attempt: Int, reason: String, cause: Exception? = null) {
+        val dead: Session?
+        val delayMs: Long?
+        val wasRunning: Boolean
+        synchronized(lock) {
+            if (generation != attempt) return
+            wasRunning = isRunning
+            dead = detach()
+            delayMs = restartPolicy.nextDelayMs(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()))
+            if (delayMs == null) {
+                state = State.FAILED
+            } else {
+                state = State.RESTARTING
+                val expected = generation
+                pendingRestart = AppExecutorUtil.getAppScheduledExecutorService()
+                    .schedule({ startAfterCrash(expected) }, delayMs, TimeUnit.MILLISECONDS)
+            }
+        }
+        val outcome = if (delayMs == null) "giving up" else "restarting in $delayMs ms"
+        log.warn("$reason, $outcome", cause)
+
+        dead?.let {
+            close(it, graceful = false)
+            // A server that never got into service has not reported anything.
+            if (wasRunning) clearServerResults(it)
+        }
+        if (delayMs == null) notifyGaveUp()
+    }
+
+    private fun startAfterCrash(expected: Int) {
+        val attempt = synchronized(lock) {
+            if (state != State.RESTARTING || generation != expected) return
+            pendingRestart = null
+            beginStart()
+        }
+        launch(attempt, notifyIfMissing = true, lspRoot = null)
+    }
+
+    /** Removes what a [closed] server reported, so the editor does not show stale errors and badges. */
+    private fun clearServerResults(closed: Session) {
+        if (project.isDisposed) return
+        // Cleared here rather than on the EDT, where a modal dialog could delay
+        // it until after the next server has published fresh diagnostics.
+        NostosDiagnosticsCache.getInstance(project).cache.clear()
+        closed.client.applyFileStatuses(emptyList())
+        ApplicationManager.getApplication().invokeLater({
+            DaemonCodeAnalyzer.getInstance(project).restart("Nostos LSP stopped")
+        }, project.disposed)
+    }
+
+    /** Registers the editor and VFS listeners that feed the server, all bound to [disposable]. */
+    private fun setupListeners(disposable: Disposable) {
         Disposer.register(this, disposable)
-        listenersDisposable = disposable
 
         val connection = project.messageBus.connect(disposable)
         connection.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
@@ -213,7 +392,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
 
         EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
             override fun documentChanged(event: DocumentEvent) {
-                if (!initialized) return
+                if (!isRunning) return
                 val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
                 if (file.fileType != NostosFileType) return
                 // Record the edit and debounce; flush sends one didChange per
@@ -237,7 +416,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
         val appConnection = ApplicationManager.getApplication().messageBus.connect(disposable)
         appConnection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) {
-                if (!initialized) return
+                if (!isRunning) return
                 val fileEvents = events.mapNotNull { it.toWatchedFileEvent() }
                 if (fileEvents.isNotEmpty()) {
                     server?.workspaceService?.didChangeWatchedFiles(DidChangeWatchedFilesParams(fileEvents))
@@ -287,23 +466,29 @@ class NostosLspServerManager(private val project: Project) : Disposable {
 
     fun didOpen(file: VirtualFile) {
         val uri = file.toUri()
-        if (!initialized || uri in openFiles) return
-        // Read the text BEFORE marking the file open: if there's no document we
-        // must not leave the URI in openFiles, or a later didChange/didClose
-        // would be sent for a document the server never received a didOpen for.
-        val text = ApplicationManager.getApplication().runReadAction<String?> {
-            FileDocumentManager.getInstance().getDocument(file)?.text
-        } ?: return
-        openFiles.add(uri)
-        documentVersions[uri] = 1
-        server?.textDocumentService?.didOpen(DidOpenTextDocumentParams(
-            TextDocumentItem(uri, "nostos", 1, text)
-        ))
+        if (!isRunning || uri in openFiles) return
+        // One read action for all of it: no edit can slip in between reading
+        // the text and marking the file open. Edits recorded before this point
+        // are already part of the text and must not be sent again.
+        ApplicationManager.getApplication().runReadAction {
+            // Without a document the URI must stay out of openFiles, or a later
+            // didChange/didClose would be sent for a document the server never
+            // received a didOpen for.
+            val text = FileDocumentManager.getInstance().getDocument(file)?.text
+            if (text != null && openFiles.add(uri)) {
+                pendingFullText.remove(file)
+                pendingIncremental.remove(file)
+                documentVersions[uri] = 1
+                server?.textDocumentService?.didOpen(DidOpenTextDocumentParams(
+                    TextDocumentItem(uri, "nostos", 1, text)
+                ))
+            }
+        }
     }
 
     fun didClose(file: VirtualFile) {
         val uri = file.toUri()
-        if (!initialized || !openFiles.remove(uri)) return
+        if (!isRunning || !openFiles.remove(uri)) return
         documentVersions.remove(uri)
         pendingFullText.remove(file)
         pendingIncremental.remove(file)
@@ -341,14 +526,14 @@ class NostosLspServerManager(private val project: Project) : Disposable {
      * outcome through window/showMessage, surfaced as a notification.
      */
     fun commitToLive(file: VirtualFile) {
-        if (!initialized) return
+        if (!isRunning) return
         flushPendingChanges()
         executeCommand("nostos.commit", listOf(file.toUri()))?.thenRun(::persistCacheAfterCommit)
     }
 
     /** Commits every open document to the running live system ("nostos.commitAll"). */
     fun commitAllToLive() {
-        if (!initialized) return
+        if (!isRunning) return
         flushPendingChanges()
         executeCommand("nostos.commitAll", emptyList())?.thenRun(::persistCacheAfterCommit)
     }
@@ -365,16 +550,23 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     /**
      * Sends a workspace/executeCommand request. Returns the future for the
      * server's JSON response (a gson JsonElement for nostos-lsp's commands),
-     * or null when the server is not running.
+     * or null when the server is not running. The future fails if the server
+     * exits before it has answered.
      */
-    internal fun executeCommand(command: String, arguments: List<Any>): java.util.concurrent.CompletableFuture<Any?>? {
-        if (!initialized) return null
-        return server?.workspaceService?.executeCommand(ExecuteCommandParams(command, arguments))
+    internal fun executeCommand(command: String, arguments: List<Any>): CompletableFuture<Any?>? {
+        if (!isRunning) return null
+        val current = session ?: return null
+        val response: CompletableFuture<Any?> =
+            current.server.workspaceService.executeCommand(ExecuteCommandParams(command, arguments))
+        current.process.onExit().thenRun {
+            response.completeExceptionally(IOException("The Nostos language server stopped"))
+        }
+        return response
     }
 
     private fun sendDidChange(file: VirtualFile, changes: List<TextDocumentContentChangeEvent>) {
         val uri = file.toUri()
-        if (!initialized || uri !in openFiles) return
+        if (!isRunning || uri !in openFiles) return
         // Per-document monotonic version: LSP wants the version to increase per
         // URI, not across all files from one shared counter.
         val nextVersion = documentVersions.merge(uri, 1) { old, _ -> old + 1 } ?: 1
@@ -408,7 +600,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
         else -> sync.right?.change == TextDocumentSyncKind.Incremental
     }
 
-    val activeServer: LanguageServer? get() = if (initialized) server else null
+    val activeServer: LanguageServer? get() = if (isRunning) server else null
 
     /**
      * The directory nostos writes its caches into: the workspace root handed
@@ -417,14 +609,15 @@ class NostosLspServerManager(private val project: Project) : Disposable {
      */
     internal val cacheRoot: String? get() = lastLspRoot ?: project.basePath
 
+    /** True once a start has been attempted, so that a manual restart makes sense. */
+    internal val canRestart: Boolean get() = lastLspRoot != null
+
     /**
-     * Stops the language server and starts it again. Internal plugin primitive
-     * for situations where the server's state has drifted from reality —
-     * crash recovery, configured-path or workspace-root changes, and so on.
-     * Not exposed to users.
+     * Stops the language server and starts it again, whatever state it is in.
+     * Also gives it a fresh set of automatic restarts.
      *
      * Runs synchronously (the start path blocks on initialisation), so callers
-     * must invoke this off the EDT.
+     * must invoke this off the EDT, or use [restartInBackground].
      *
      * @param newRoot when non-null, the workspace root to re-root the server at
      *   (used after a nostos.toml is generated in a directory other than the
@@ -432,37 +625,78 @@ class NostosLspServerManager(private val project: Project) : Disposable {
      */
     internal fun restart(newRoot: String? = null) {
         log.info("Restarting nostos-lsp${newRoot?.let { " (root: $it)" } ?: ""}")
-        stopServer()
-        startIfNeeded(lspRoot = newRoot)
+        val old: Session?
+        val attempt: Int
+        // Stop and start in one transition, so that a concurrent startIfNeeded
+        // cannot get in between and start with the old root.
+        synchronized(lock) {
+            if (state == State.DISPOSED) return
+            old = detach()
+            restartPolicy.reset()
+            attempt = beginStart()
+        }
+        old?.let {
+            close(it, graceful = true)
+            clearServerResults(it)
+        }
+        launch(attempt, notifyIfMissing = true, lspRoot = newRoot)
+    }
+
+    /** Restarts the server from any thread, with a progress indicator. */
+    internal fun restartInBackground() {
+        object : Task.Backgroundable(project, "Restarting Nostos language server", false) {
+            override fun run(indicator: ProgressIndicator) = restart()
+        }.queue()
     }
 
     /** Stops the server if running. Exposed for deterministic test teardown. */
-    internal fun stop() = stopServer()
+    internal fun stop() = stopServer(State.STOPPED)
 
-    private fun stopServer() {
-        listenersDisposable?.let { Disposer.dispose(it) }
-        listenersDisposable = null
+    private fun stopServer(newState: State) {
+        val old = synchronized(lock) {
+            restartPolicy.reset()
+            detach().also { state = newState }
+        }
+        old?.let { close(it, graceful = true) }
+    }
+
+    /**
+     * Takes the current session out of service and resets everything tied to it.
+     * Call with [lock] held, set the new [state], and [close] the returned
+     * session after releasing the lock.
+     */
+    private fun detach(): Session? {
+        val old = session
+        session = null
+        generation++
+        pendingRestart?.cancel(false)
+        pendingRestart = null
         // Only touch the Alarm if it was actually created. Reading the lazy here
         // during disposal would construct it with an already-disposed parent and
         // throw IncorrectOperationException.
         if (changeDebounceLazy.isInitialized()) changeDebounce.cancelAllRequests()
-        client?.progressTracker?.cancelAll()
-        try {
-            server?.shutdown()?.get(5, TimeUnit.SECONDS)
-            server?.exit()
-        } catch (_: Exception) {
-            // Best-effort shutdown — process is force-killed below regardless
-        }
-        process?.destroyForcibly()
-        process = null
-        server = null
-        client = null
-        initialized = false
         incrementalSync = false
         openFiles.clear()
         documentVersions.clear()
         pendingFullText.clear()
         pendingIncremental.clear()
+        return old
+    }
+
+    /** Releases a detached [session]. A [graceful] close asks a live server to shut down first. */
+    private fun close(session: Session, graceful: Boolean) {
+        Disposer.dispose(session.listeners)
+        session.client.diagnosticsHandler = null
+        session.client.progressTracker.cancelAll()
+        if (graceful && session.process.isAlive) {
+            try {
+                session.server.shutdown().get(5, TimeUnit.SECONDS)
+                session.server.exit()
+            } catch (_: Exception) {
+                // Best-effort shutdown — process is force-killed below regardless
+            }
+        }
+        session.process.destroyForcibly()
     }
 
     /**
@@ -495,7 +729,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     }
 
     override fun dispose() {
-        stopServer()
+        stopServer(State.DISPOSED)
         // Drop this project's diagnostics on project close. (Not on a plain
         // stop/restart: the next server publishes fresh diagnostics anyway, and
         // clearing there would race with code that seeds the cache directly.)
@@ -524,6 +758,8 @@ class NostosLspServerManager(private val project: Project) : Disposable {
 
     companion object {
         internal val MIN_VERSION = Version(0, 2, 18)
+
+        private const val INITIALISE_TIMEOUT_S = 10L
 
         /** Quiet window before a burst of edits is flushed to the server. */
         private const val CHANGE_DEBOUNCE_MS = 150
@@ -586,6 +822,20 @@ class NostosLspServerManager(private val project: Project) : Disposable {
             "Found <code>nostos</code> in $nostosDir, but no <code>nostos-lsp</code> executable " +
                 "beside it. Language server features are unavailable until nostos-lsp is installed."
         )
+    }
+
+    private fun notifyGaveUp() {
+        NotificationGroupManager.getInstance()
+            .getNotificationGroup("Nostos")
+            .createNotification(
+                "Nostos language server keeps crashing",
+                "It has been stopped after several failed restarts. " +
+                    "Diagnostics, completion and navigation are limited until it is restarted.",
+                NotificationType.ERROR,
+            )
+            .addAction(NotificationAction.createSimpleExpiring("Restart") { restartInBackground() })
+            .addAction(NotificationAction.createSimple("Show log") { ShowLogAction.showLog() })
+            .notify(project)
     }
 
     private fun nostosNotification(title: String, content: String) {
