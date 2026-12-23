@@ -23,6 +23,9 @@ import javax.swing.Icon
 class NostosLspCompletionContributor : CompletionContributor() {
 
     override fun beforeCompletion(context: CompletionInitializationContext) {
+        // The server must know about the dot before it is asked for members.
+        context.project.getServiceIfCreated(NostosLspServerManager::class.java)?.flushPendingChanges()
+
         val offset = context.startOffset
         val doc = context.editor.document
         if (offset > 0 && doc.getText(TextRange(offset - 1, offset)) == ".") {

@@ -518,8 +518,13 @@ class NostosLspServerManager(private val project: Project) : Disposable {
         ))
     }
 
-    /** Sends every document edited since the last flush, as one didChange each. */
-    private fun flushPendingChanges() {
+    /**
+     * Sends every document edited since the last flush, as one didChange each.
+     * Call it before a request whose answer depends on the latest edits. Must
+     * run on the EDT, where edits are recorded, so that none is lost or sent
+     * out of order.
+     */
+    internal fun flushPendingChanges() {
         if (pendingIncremental.isNotEmpty()) {
             val snapshot = HashMap(pendingIncremental)
             pendingIncremental.clear()

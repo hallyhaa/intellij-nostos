@@ -7,7 +7,9 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.testFramework.replaceService
 import org.eclipse.lsp4j.*
+import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.launch.LSPLauncher
 import org.eclipse.lsp4j.services.LanguageServer
 import org.eclipse.lsp4j.services.TextDocumentService
@@ -101,6 +103,15 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
         assertReceived("Deleted c.nos", "Created d.nos")
     }
 
+    fun testUnsentEditIsSentBeforeCompletionIsRequested() {
+        project.replaceService(NostosLspServerManager::class.java, manager, testRootDisposable)
+        val file = startWithOpenFile("a.nos")
+        edit(file, "one.")
+        myFixture.editor.caretModel.moveToOffset(4)
+        myFixture.completeBasic()
+        assertReceived("change a.nos: one.", "completion a.nos")
+    }
+
     /** Opens a file containing "one" at [path] and starts the server, which is then told about it. */
     private fun startWithOpenFile(path: String): VirtualFile {
         val file = myFixture.addFileToProject(path, "one").virtualFile
@@ -148,6 +159,16 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
 
         override fun didChange(params: DidChangeTextDocumentParams) {
             received += "change ${relative(params.textDocument.uri)}: ${params.contentChanges.single().text}"
+        }
+
+        override fun completion(
+            params: CompletionParams,
+        ): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {
+            received += "completion ${relative(params.textDocument.uri)}"
+            // Two items, since a single one would be inserted straight away.
+            return CompletableFuture.completedFuture(
+                Either.forLeft(listOf(CompletionItem("first"), CompletionItem("second")))
+            )
         }
 
         override fun didClose(params: DidCloseTextDocumentParams) {
