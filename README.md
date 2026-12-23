@@ -48,7 +48,7 @@ Search for "Nostos" in **Settings → Plugins → Marketplace**.
 ## Requirements
 
 - **Nostos 0.2.18 or later** — the plugin uses `nostos-lsp` for live diagnostics, which ships with the Nostos distribution
-- IntelliJ IDEA 2025.3 and later (Community and Ultimate)
+- IntelliJ IDEA 2026.3 and later (Community and Ultimate)
 - Other JetBrains IDEs based on the IntelliJ Platform (CLion, PyCharm, etc.)
 
 ## Building from source
