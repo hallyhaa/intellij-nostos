@@ -75,6 +75,29 @@ class NostosModuleResolveTest : BasePlatformTestCase() {
     fun testNameInModuleBlockIsNotVisibleOutside() =
         assertUnresolved("module M\n  pub inner(x) = 1\nend\nr = inn<caret>er(2)")
 
+    // ==================== Overloads ====================
+
+    fun testOverloadsInOneModuleAreAllTargets() {
+        val overloads = "size(x: Int) = x\nsize(s: String) = 1\nsize(x: Int, y: Int) = x\n"
+        assertSize(3, targetsAtCaret(overloads + "r = si<caret>ze(2)"))
+        myFixture.addFileToProject("sizes.nos", overloads)
+        assertSize(3, targetsAtCaret("use sizes.{size}\nr = si<caret>ze(2)"))
+        assertSize(3, targetsAtCaret("r = sizes.si<caret>ze(2)"))
+    }
+
+    fun testClausesOfOneFunctionAreOneTarget() {
+        assertSize(1, targetsAtCaret("fib(0) = 0\nfib(n) = n\nr = fi<caret>b(2)"))
+        assertSize(1, targetsAtCaret("fib(0) = 0\nfib(n: Int) = n\nr = fi<caret>b(2)"))
+    }
+
+    fun testFindUsagesOfALaterOverloadOrClause() {
+        val file = myFixture.addFileToProject(
+            "later.nos", "size(x: Int) = x\nsize(s: String) = 1\nfib(0) = 0\nfib(n) = n\nr = size(1) + fib(1)\n"
+        )
+        val functions = PsiTreeUtil.findChildrenOfType(file, NostosFnDecl::class.java).toList()
+        for (function in functions) assertSize(1, myFixture.findUsages(function))
+    }
+
     // ==================== Qualified names ====================
 
     fun testQualifiedCall() {

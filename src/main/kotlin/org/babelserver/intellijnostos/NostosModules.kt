@@ -40,19 +40,20 @@ internal object NostosModules {
     ) {
         val file: PsiFile get() = use.containingFile
 
-        fun resolve(): PsiElement? = findImported(use, module, name, typesOnly = false)
+        fun resolve(): List<PsiElement> = findImported(use, module, name, typesOnly = false)
     }
 
     /**
      * The declarations or modules that the unqualified [name] refers to at
      * [from], leaving out local variables and parameters. There can be more than
-     * one, because functions imported from different modules are overloads.
+     * one, because functions with the same name are overloads if their parameter
+     * types differ or they are imported from different modules.
      */
     fun resolveName(from: PsiElement, name: String, typesOnly: Boolean = false): List<PsiElement> {
         val scopes = enclosingModules(from)
-        scopes.firstNotNullOfOrNull { findMember(it, name, typesOnly) }?.let { return listOf(it) }
+        scopes.firstNotNullOfOrNull { findMembers(it, name, typesOnly).ifEmpty { null } }?.let { return it }
         return scopes.firstNotNullOfOrNull { scope ->
-            importsIn(scope).mapNotNull { resolveImport(scope, it, name, typesOnly) }.distinct().ifEmpty { null }
+            importsIn(scope).flatMap { resolveImport(scope, it, name, typesOnly) }.distinct().ifEmpty { null }
         }.orEmpty()
     }
 
@@ -68,7 +69,7 @@ internal object NostosModules {
                 if (import.name == null) {
                     exportedDeclarations(scope, import, typesOnly).mapNotNull(::withName)
                 } else {
-                    val target = findImported(scope, import.module, import.name, typesOnly) as? NostosNamedElement
+                    val target = findImported(scope, import.module, import.name, typesOnly).firstOrNull() as? NostosNamedElement
                     listOfNotNull(target?.let { import.localName!! to it })
                 }
             }
@@ -89,7 +90,7 @@ internal object NostosModules {
     /** Whether [name] at [from] is an alias from a `use` declaration, not the name of a declaration. */
     fun isImportAlias(from: PsiElement, name: String): Boolean {
         val scopes = enclosingModules(from)
-        return scopes.none { findMember(it, name, typesOnly = false) != null } &&
+        return scopes.all { findMembers(it, name, typesOnly = false).isEmpty() } &&
             scopes.any { scope -> importsIn(scope).any { it.alias == name } }
     }
 
@@ -107,9 +108,9 @@ internal object NostosModules {
         qualifier: List<String>,
         name: String,
         typesOnly: Boolean = false,
-    ): PsiElement? {
-        val module = resolveModule(from, qualifier)
-        return module?.let { findMember(it, name, typesOnly) } ?: resolveModule(from, qualifier + name)
+    ): List<PsiElement> {
+        val members = resolveModule(from, qualifier)?.let { findMembers(it, name, typesOnly) }.orEmpty()
+        return members.ifEmpty { listOfNotNull(resolveModule(from, qualifier + name)) }
     }
 
     /** The file or `module` block that [path] names at [from], or null if it is not a module. */
@@ -121,11 +122,12 @@ internal object NostosModules {
     }
 
     /** The target of a path in a `use` declaration, which is not affected by other imports. */
-    fun resolveUsePath(from: PsiElement, path: List<String>): PsiElement? =
-        findModule(from, path)
+    fun resolveUsePath(from: PsiElement, path: List<String>): List<PsiElement> =
+        findModule(from, path)?.let(::listOf)
             ?: path.dropLast(1).takeIf { it.isNotEmpty() }
                 ?.let { findModule(from, it) }
-                ?.let { findMember(it, path.last(), typesOnly = false) }
+                ?.let { findMembers(it, path.last(), typesOnly = false) }
+                .orEmpty()
 
     /** Whether [file] has a `use` declaration that imports from [target]. */
     fun importsFrom(file: PsiFile, target: PsiFile): Boolean =
@@ -213,23 +215,31 @@ internal object NostosModules {
                 variants.filterIsInstance<NostosNamedElement>()
         }
 
-    private fun findMember(module: PsiElement, name: String, typesOnly: Boolean): PsiElement? =
-        declarationsIn(module, typesOnly).firstOrNull { it.name == name }
+    private fun findMembers(module: PsiElement, name: String, typesOnly: Boolean): List<PsiElement> =
+        withName(declarationsIn(module, typesOnly), name)
+
+    /** The first of the [declarations] called [name], or every overload if it is a function. */
+    private fun withName(declarations: List<NostosNamedElement>, name: String): List<PsiElement> {
+        val named = declarations.filter { it.name == name }
+        if (named.firstOrNull() !is NostosFnDecl) return named.take(1)
+        return NostosOverloads.group(named.filterIsInstance<NostosFnDecl>()).map { it.first() }
+    }
 
     private fun isType(element: PsiElement) =
         element is NostosTypeDecl || element is NostosTraitDecl || element is NostosReactiveDecl ||
             element is NostosModuleDecl ||
             element is NostosExternDecl && element.node.findChildByType(NostosTypes.TYPE_NAME) != null
 
-    private fun resolveImport(scope: PsiElement, import: Import, name: String, typesOnly: Boolean): PsiElement? =
+    private fun resolveImport(scope: PsiElement, import: Import, name: String, typesOnly: Boolean): List<PsiElement> =
         when {
-            import.name == null -> exportedDeclarations(scope, import, typesOnly).firstOrNull { it.name == name }
+            import.name == null -> withName(exportedDeclarations(scope, import, typesOnly), name)
             import.localName == name -> findImported(scope, import.module, import.name, typesOnly)
-            else -> null
+            else -> emptyList()
         }
 
-    private fun findImported(from: PsiElement, module: List<String>, name: String, typesOnly: Boolean): PsiElement? =
-        findModule(from, module)?.let { findMember(it, name, typesOnly) } ?: findModule(from, module + name)
+    private fun findImported(from: PsiElement, module: List<String>, name: String, typesOnly: Boolean): List<PsiElement> =
+        findModule(from, module)?.let { findMembers(it, name, typesOnly) }.orEmpty()
+            .ifEmpty { listOfNotNull(findModule(from, module + name)) }
 
     /** What a wildcard import brings in. */
     private fun exportedDeclarations(scope: PsiElement, import: Import, typesOnly: Boolean): List<NostosNamedElement> {

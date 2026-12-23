@@ -50,8 +50,8 @@ class NostosReferencesCodeVisionProvider : DaemonBoundCodeVisionProvider {
 
     /**
      * The functions and types in [module] and the modules inside it. The clauses
-     * and overloads of a function share one hint, since references lead to the
-     * first of them.
+     * and overloads of a function share one hint, since a call cannot be tied to
+     * one overload without the types of its arguments.
      */
     private fun declarationsIn(module: PsiElement): List<NostosNamedElement> {
         val declarations = module.children.filterIsInstance<NostosNamedElement>()

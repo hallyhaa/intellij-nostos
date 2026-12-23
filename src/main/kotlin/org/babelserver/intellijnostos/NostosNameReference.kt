@@ -9,13 +9,14 @@ import com.intellij.psi.ResolveResult
 import com.intellij.psi.impl.source.resolve.ResolveCache
 import org.babelserver.intellijnostos.psi.NostosDotExpr
 import org.babelserver.intellijnostos.psi.NostosExpr
+import org.babelserver.intellijnostos.psi.NostosFnDecl
 import org.babelserver.intellijnostos.psi.NostosRefExpr
 import org.babelserver.intellijnostos.psi.NostosTypes
 import org.babelserver.intellijnostos.psi.impl.NostosElementFactory
 
 /**
  * Reference from the single name [leaf] in [element] to what it names. It has
- * several targets when functions with that name are imported from several modules.
+ * several targets when the name is that of overloaded functions.
  */
 abstract class NostosNameReference(element: PsiElement, private val leaf: ASTNode) :
     PsiPolyVariantReferenceBase<PsiElement>(element, leaf.textRange.shiftLeft(element.textRange.startOffset)) {
@@ -26,6 +27,13 @@ abstract class NostosNameReference(element: PsiElement, private val leaf: ASTNod
 
     override fun multiResolve(incompleteCode: Boolean): Array<ResolveResult> =
         ResolveCache.getInstance(element.project).resolveWithCaching(this, RESOLVER, false, incompleteCode)
+
+    /** References lead to the first clause of a function, but are usages of the whole function. */
+    override fun isReferenceTo(target: PsiElement): Boolean =
+        super.isReferenceTo(target) ||
+            target is NostosFnDecl && multiResolve(false).any { result ->
+                result.element?.let { NostosOverloads.isSameFunction(it, target) } == true
+            }
 
     override fun getVariants(): Array<Any> = emptyArray()
 
@@ -59,7 +67,7 @@ abstract class NostosNameReference(element: PsiElement, private val leaf: ASTNod
 class NostosUseReference(element: PsiElement, leaf: ASTNode, private val path: List<String>) :
     NostosNameReference(element, leaf) {
 
-    override fun findTargets(): List<PsiElement> = listOfNotNull(NostosModules.resolveUsePath(element, path))
+    override fun findTargets(): List<PsiElement> = NostosModules.resolveUsePath(element, path)
 }
 
 /** Reference from a module name in front of a type, as `shapes` in `shapes.Circle`. */
@@ -80,7 +88,7 @@ class NostosMemberReference(private val expr: NostosDotExpr, leaf: ASTNode, priv
 
     override fun findTargets(): List<PsiElement> {
         if (startsWithLocalName()) return emptyList()
-        return listOfNotNull(NostosModules.resolveQualified(expr, qualifier, nameText))
+        return NostosModules.resolveQualified(expr, qualifier, nameText)
     }
 
     /** Whether the name is looked up in a module, and not in a value. */

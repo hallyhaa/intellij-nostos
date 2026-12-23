@@ -26,7 +26,7 @@ class NostosAliasReferencesSearcher :
             else -> null
         } ?: return
         val aliases = NostosResolveSupport.importAliases(target.project)[name].orEmpty()
-            .filter { it.alias != name && it.resolve() == target }
+            .filter { it.alias != name && it.resolve().any { found -> NostosOverloads.isSameFunction(found, target) } }
             .distinctBy { it.file to it.alias }
         for (alias in aliases) {
             val scope = parameters.effectiveSearchScope.intersectWith(LocalSearchScope(alias.file))

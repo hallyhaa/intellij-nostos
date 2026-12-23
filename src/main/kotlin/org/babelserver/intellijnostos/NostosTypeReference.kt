@@ -18,7 +18,7 @@ class NostosTypeReference(element: PsiElement, leaf: ASTNode, private val qualif
     override fun findTargets(): List<PsiElement> = when {
         element is NostosRefExpr -> resolveInExpression(element, nameText)
         qualifier.isEmpty() -> NostosModules.resolveName(element, nameText, typesOnly = true)
-        else -> listOfNotNull(NostosModules.resolveQualified(element, qualifier, nameText, typesOnly = true))
+        else -> NostosModules.resolveQualified(element, qualifier, nameText, typesOnly = true)
     }
 
     override fun isAlias(): Boolean = qualifier.isEmpty() && NostosModules.isImportAlias(element, nameText)
