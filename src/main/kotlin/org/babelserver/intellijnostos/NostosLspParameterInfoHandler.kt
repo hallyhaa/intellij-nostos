@@ -5,7 +5,6 @@ import com.intellij.lang.parameterInfo.ParameterInfoHandler
 import com.intellij.lang.parameterInfo.ParameterInfoUIContext
 import com.intellij.lang.parameterInfo.UpdateParameterInfoContext
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.psi.PsiElement
@@ -39,13 +38,25 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
         val file = context.file ?: return null
         if (file.fileType != NostosFileType) return null
         val help = fetchSignatureHelp(file, context.editor, context.offset) ?: return null
-        if (help.signatures.isNullOrEmpty()) return null
+        if (callFor(help, context) == null) return null
         context.itemsToShow = arrayOf(help)
         return file
     }
 
     override fun showParameterInfo(element: PsiElement, context: CreateParameterInfoContext) {
-        context.showHint(element, context.offset, this)
+        val help = context.itemsToShow?.firstOrNull() as? SignatureHelp ?: return
+        // The platform recognises a popup by this offset, so it has to be that of the call.
+        val call = callFor(help, context) ?: return
+        context.showHint(element, call.offset, this)
+    }
+
+    private fun callFor(help: SignatureHelp, context: CreateParameterInfoContext): OpenCall? =
+        activeSignature(help)?.let { callFor(it, openCalls(context.editor.document.charsSequence, context.offset)) }
+
+    /** The innermost of the open [calls] that [signature] can belong to. The server puts the name first in the label. */
+    internal fun callFor(signature: SignatureInformation, calls: List<OpenCall>): OpenCall? {
+        val name = signature.label.orEmpty().substringBefore(": ")
+        return calls.lastOrNull { it.name.isNotEmpty() && it.name == name }
     }
 
     override fun findElementForUpdatingParameterInfo(context: UpdateParameterInfoContext): PsiElement? {
@@ -66,13 +77,15 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
         // EDT for up to half a second per keystroke, which made the editor
         // visibly slow and starved the diagnostics pipeline. Local counting
         // is essentially free and matches IDEA's own parameter-info pattern.
-        val paramIndex = computeCurrentParameterIndex(context.editor.document, context.offset)
-        if (paramIndex < 0) {
-            // Caret moved outside any enclosing call — close the popup.
+        // Only the call that the popup was opened for counts, not one inside it.
+        val call = openCalls(context.editor.document.charsSequence, context.offset)
+            .firstOrNull { it.offset == context.parameterListStart }
+        if (call == null) {
+            // The caret has left the call.
             context.removeHint()
             return
         }
-        context.setCurrentParameter(paramIndex)
+        context.setCurrentParameter(call.commas)
     }
 
     override fun updateUI(p: SignatureHelp?, context: ParameterInfoUIContext) {
@@ -132,24 +145,23 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
     }
 
     /**
-     * Returns the zero-based index of the argument at [caret] in the innermost
-     * call around it, or -1 if the caret is not in the arguments of a call, in
-     * which case the popup should close.
+     * A call with the caret in its arguments: the [offset] of its opening
+     * parenthesis, the [name] in front of it as nostos-lsp gives it (`x.g`, or
+     * empty if there is none), and the number of [commas] before the caret, which
+     * is the index of the current argument.
      */
-    private fun computeCurrentParameterIndex(document: Document, caret: Int): Int =
-        computeCurrentParameterIndex(document.charsSequence, caret)
+    internal data class OpenCall(val offset: Int, val name: String, val commas: Int)
 
     /**
-     * Pure overload operating on the raw text, split out so the counting can be
-     * unit-tested without a platform [Document].
+     * Returns the calls around [caret], outermost first.
      *
      * The text is read with the Nostos lexer, so that brackets and commas in
      * strings and comments do not count. Each comma belongs to the innermost
      * open bracket, and only those that belong to the call itself separate its
      * arguments.
      */
-    internal fun computeCurrentParameterIndex(text: CharSequence, caret: Int): Int {
-        if (caret <= 0) return -1
+    internal fun openCalls(text: CharSequence, caret: Int): List<OpenCall> {
+        if (caret <= 0) return emptyList()
         val open = ArrayList<OpenBracket>()
         // The last token on the same line, apart from spaces and comments.
         var previous: IElementType? = null
@@ -165,7 +177,7 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
                 NostosTypes.COMMENT, NostosTypes.BLOCK_COMMENT -> {}
                 else -> {
                     if (type in OPENING_BRACKETS) {
-                        open.add(OpenBracket(type, type == NostosTypes.LPAREN && previous in CALLEE_ENDS))
+                        open.add(OpenBracket(type, lexer.tokenStart, type == NostosTypes.LPAREN && previous in CALLEE_ENDS))
                     } else if (type == NostosTypes.COMMA) {
                         open.lastOrNull()?.let { it.commas++ }
                     } else {
@@ -176,8 +188,11 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
             }
             lexer.advance()
         }
-        return open.lastOrNull { it.isCall }?.commas ?: -1
+        return open.filter { it.isCall }.map { OpenCall(it.offset, calleeName(text, it.offset), it.commas) }
     }
+
+    private fun calleeName(text: CharSequence, parenthesis: Int): String =
+        text.subSequence(0, parenthesis).trimEnd().takeLastWhile { it.isLetterOrDigit() || it == '_' || it == '.' }.toString()
 
     /**
      * Closes the innermost bracket of one of the [openingTypes], and any
@@ -188,7 +203,7 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
         if (index >= 0) open.subList(index, open.size).clear()
     }
 
-    private class OpenBracket(val type: IElementType, val isCall: Boolean) {
+    private class OpenBracket(val type: IElementType, val offset: Int, val isCall: Boolean) {
         var commas = 0
     }
 

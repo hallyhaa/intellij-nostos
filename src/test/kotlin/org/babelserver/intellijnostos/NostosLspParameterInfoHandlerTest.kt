@@ -53,19 +53,19 @@ class NostosLspParameterInfoHandlerTest {
         assertEquals("g: Int -> Int", handler.fallbackPresentation(signature))
     }
 
-    // computeCurrentParameterIndex — counts the arguments before the caret.
+    // openCalls — counts the arguments before the caret.
 
     @Test
     fun parameterIndexIsZeroRightAfterTheOpeningParen() {
         // "foo(|" — caret at offset 4, just inside the call.
-        assertEquals(0, handler.computeCurrentParameterIndex("foo(", 4))
+        assertEquals(0, innermostIndex("foo(", 4))
     }
 
     @Test
     fun parameterIndexCountsTopLevelCommas() {
         // "foo(a, b, |" — caret after the second comma -> third parameter.
         val text = "foo(a, b, "
-        assertEquals(2, handler.computeCurrentParameterIndex(text, text.length))
+        assertEquals(2, innermostIndex(text, text.length))
     }
 
     @Test
@@ -73,21 +73,24 @@ class NostosLspParameterInfoHandlerTest {
         // "foo(bar(a, b), |" — the comma inside bar(...) must not count; the
         // caret sits at the second argument of foo.
         val text = "foo(bar(a, b), "
-        assertEquals(1, handler.computeCurrentParameterIndex(text, text.length))
+        assertEquals(1, innermostIndex(text, text.length))
     }
 
     @Test
     fun parameterIndexIsMinusOneOutsideAnyCall() {
-        assertEquals(-1, handler.computeCurrentParameterIndex("just text", 9))
+        assertEquals(-1, innermostIndex("just text", 9))
     }
 
     @Test
     fun parameterIndexIsMinusOneAtStartOfDocument() {
-        assertEquals(-1, handler.computeCurrentParameterIndex("foo(", 0))
+        assertEquals(-1, innermostIndex("foo(", 0))
     }
 
+    /** The current parameter of the innermost call around [caret], or -1 if there is none. */
+    private fun innermostIndex(text: String, caret: Int): Int = handler.openCalls(text, caret).lastOrNull()?.commas ?: -1
+
     private fun assertParameterIndex(expected: Int, textBeforeCaret: String) {
-        val index = handler.computeCurrentParameterIndex(textBeforeCaret, textBeforeCaret.length)
+        val index = innermostIndex(textBeforeCaret, textBeforeCaret.length)
         assertEquals(expected, index, "Parameter index after: $textBeforeCaret")
     }
 
@@ -175,7 +178,32 @@ class NostosLspParameterInfoHandlerTest {
 
     @Test
     fun parameterIndexIgnoresTextAfterTheCaret() {
-        assertEquals(1, handler.computeCurrentParameterIndex("f([1, 2], 3, 4)", 10))
+        assertEquals(1, innermostIndex("f([1, 2], 3, 4)", 10))
+    }
+
+    private fun callsIn(text: String) = handler.openCalls(text, text.length).map { it.name to it.commas }
+
+    @Test
+    fun openCallsAreListedFromTheOutside() {
+        assertEquals(listOf("f" to 0, "g" to 1), callsIn("f(g(1, "))
+        assertEquals(listOf("f" to 1), callsIn("f(g(1, 2), "))
+        assertEquals(listOf("x.g" to 1), callsIn("x.g(1, "))
+    }
+
+    private fun indexForSignature(label: String, text: String): Int? =
+        handler.callFor(SignatureInformation(label), handler.openCalls(text, text.length))?.commas
+
+    @Test
+    fun signatureBelongsToTheCallItNames() {
+        assertEquals(0, indexForSignature("f: Int -> Int", "f(g(1, "))
+        assertEquals(1, indexForSignature("g: Int -> Int -> Int", "f(g(1, "))
+        assertNull(indexForSignature("h: Int -> Int", "f(g(1, "))
+    }
+
+    @Test
+    fun signatureBelongsToTheInnermostOfCallsWithTheSameName() {
+        val calls = handler.openCalls("f(f(1, ", 7)
+        assertEquals(calls.last(), handler.callFor(SignatureInformation("f: Int -> Int"), calls))
     }
 
     // activeSignature — selects the right signature, clamps the index.
