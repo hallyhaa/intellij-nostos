@@ -24,8 +24,10 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.VirtualFileVisitor
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileCopyEvent
@@ -437,7 +439,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
             override fun after(events: List<VFileEvent>) {
                 if (!isRunning) return
                 val relocated = closeRelocatedFiles()
-                val fileEvents = (relocated + events.flatMap(::pathChanges))
+                val fileEvents = (relocated + events.flatMap { pathChanges(it, ::isUnderWorkspaceRoot) })
                     .distinct()
                     .mapNotNull { (path, type) -> watchedFileEvent(path, type) }
                 if (fileEvents.isNotEmpty()) {
@@ -829,20 +831,54 @@ class NostosLspServerManager(private val project: Project) : Disposable {
             return Version.parseVersion(numPart)
         }
 
-        /** The file changes a VFS event amounts to, as paths. A rename or move is a deletion and a creation. */
-        internal fun pathChanges(event: VFileEvent): List<Pair<String, FileChangeType>> = when (event) {
+        /**
+         * The file changes a VFS event amounts to, as paths. A rename or move is
+         * a deletion and a creation, of every `.nos` file below it if it is a
+         * directory. Directories that are not [isRelevant] before or after the
+         * change are not searched.
+         */
+        internal fun pathChanges(
+            event: VFileEvent,
+            isRelevant: (String) -> Boolean = { true },
+        ): List<Pair<String, FileChangeType>> = when (event) {
             is VFileCreateEvent, is VFileCopyEvent -> listOf(event.path to FileChangeType.Created)
             is VFileDeleteEvent -> listOf(event.path to FileChangeType.Deleted)
             is VFileContentChangeEvent -> listOf(event.path to FileChangeType.Changed)
-            is VFileMoveEvent ->
-                listOf(event.oldPath to FileChangeType.Deleted, event.newPath to FileChangeType.Created)
+            is VFileMoveEvent -> relocation(event.file, event.oldPath, event.newPath, isRelevant)
             is VFilePropertyChangeEvent ->
-                if (event.isRename) {
-                    listOf(event.oldPath to FileChangeType.Deleted, event.newPath to FileChangeType.Created)
-                } else {
-                    emptyList()
-                }
+                if (event.isRename) relocation(event.file, event.oldPath, event.newPath, isRelevant) else emptyList()
             else -> emptyList()
+        }
+
+        private fun relocation(
+            file: VirtualFile,
+            oldPath: String,
+            newPath: String,
+            isRelevant: (String) -> Boolean,
+        ): List<Pair<String, FileChangeType>> {
+            val suffixes = when {
+                !file.isDirectory -> listOf("")
+                isRelevant(oldPath) || isRelevant(newPath) -> nosFilesBelow(file).map { it.path.removePrefix(file.path) }
+                else -> emptyList()
+            }
+            return suffixes.flatMap {
+                listOf(oldPath + it to FileChangeType.Deleted, newPath + it to FileChangeType.Created)
+            }
+        }
+
+        /** The `.nos` files below [directory], leaving out hidden directories such as .git. */
+        private fun nosFilesBelow(directory: VirtualFile): List<VirtualFile> {
+            val found = mutableListOf<VirtualFile>()
+            VfsUtilCore.visitChildrenRecursively(
+                directory,
+                object : VirtualFileVisitor<Unit>(NO_FOLLOW_SYMLINKS) {
+                    override fun visitFile(file: VirtualFile): Boolean {
+                        if (!file.isDirectory && file.extension == "nos") found += file
+                        return file == directory || !file.name.startsWith(".")
+                    }
+                },
+            )
+            return found
         }
 
         fun getInstance(project: Project): NostosLspServerManager =

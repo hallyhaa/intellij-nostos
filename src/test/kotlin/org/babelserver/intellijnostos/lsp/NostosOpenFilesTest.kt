@@ -70,6 +70,17 @@ class NostosOpenFilesTest : BasePlatformTestCase() {
         )
     }
 
+    fun testRenamedDirectoryIsReportedAsItsNosFiles() {
+        val file = open("old/deep/a.nos")
+        myFixture.addFileToProject("old/notes.txt", "")
+        val oldPath = file.path
+        val changes = changesDuring { file.parent.parent.rename(this, "new") }
+        assertEquals(
+            listOf(oldPath to FileChangeType.Deleted, file.path to FileChangeType.Created),
+            changes,
+        )
+    }
+
     private fun changesDuring(action: () -> Unit): List<Pair<String, FileChangeType>> {
         val changes = mutableListOf<Pair<String, FileChangeType>>()
         ApplicationManager.getApplication().messageBus.connect(testRootDisposable)

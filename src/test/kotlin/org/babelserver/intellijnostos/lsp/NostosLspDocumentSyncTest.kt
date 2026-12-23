@@ -103,6 +103,16 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
         assertReceived("Deleted c.nos", "Created d.nos")
     }
 
+    fun testUnopenedFileInRenamedDirectoryIsReportedAsDeletedAndCreated() {
+        startWithOpenFile("a.nos")
+        val unopened = myFixture.addFileToProject("old/c.nos", "three").virtualFile
+        waitFor("creation of old/c.nos") { "Created old/c.nos" in received }
+        received.clear()
+
+        write { unopened.parent.rename(this, "new") }
+        assertReceived("Deleted old/c.nos", "Created new/c.nos")
+    }
+
     fun testUnsentEditIsSentBeforeCompletionIsRequested() {
         project.replaceService(NostosLspServerManager::class.java, manager, testRootDisposable)
         val file = startWithOpenFile("a.nos")
