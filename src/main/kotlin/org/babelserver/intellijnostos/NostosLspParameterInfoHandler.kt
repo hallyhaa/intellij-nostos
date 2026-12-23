@@ -10,8 +10,11 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.TokenType
+import com.intellij.psi.tree.IElementType
 import org.babelserver.intellijnostos.lsp.NostosLspServerManager
 import org.babelserver.intellijnostos.lsp.NostosLspUri
+import org.babelserver.intellijnostos.psi.NostosTypes
 import org.eclipse.lsp4j.ParameterInformation
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.SignatureHelp
@@ -57,8 +60,8 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
             context.removeHint()
             return
         }
-        // Compute the active parameter locally by counting unparenthesised
-        // commas between the enclosing `(` and the caret. Refetching
+        // Compute the active parameter locally by counting the
+        // argument separators between the enclosing `(` and the caret. Refetching
         // signatureHelp from the LSP on every caret movement was blocking the
         // EDT for up to half a second per keystroke, which made the editor
         // visibly slow and starved the diagnostics pipeline. Local counting
@@ -129,39 +132,64 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
     }
 
     /**
-     * Walk backwards from [caret] through the document text, tracking nested
-     * parentheses, until we find the unclosed `(` that encloses the caret.
-     * Return the number of top-level commas encountered between that `(` and
-     * the caret — i.e. the zero-based active parameter index.
-     *
-     * Returns -1 if no enclosing `(` is found (the caret has moved outside
-     * the call and the popup should close).
+     * Returns the zero-based index of the argument at [caret] in the innermost
+     * call around it, or -1 if the caret is not in the arguments of a call, in
+     * which case the popup should close.
      */
     private fun computeCurrentParameterIndex(document: Document, caret: Int): Int =
         computeCurrentParameterIndex(document.charsSequence, caret)
 
     /**
-     * Pure overload operating on the raw text, split out so the comma/paren
-     * counting can be unit-tested without a platform [Document].
+     * Pure overload operating on the raw text, split out so the counting can be
+     * unit-tested without a platform [Document].
+     *
+     * The text is read with the Nostos lexer, so that brackets and commas in
+     * strings and comments do not count. Each comma belongs to the innermost
+     * open bracket, and only those that belong to the call itself separate its
+     * arguments.
      */
     internal fun computeCurrentParameterIndex(text: CharSequence, caret: Int): Int {
         if (caret <= 0) return -1
-        val safeEnd = caret.coerceAtMost(text.length)
-        var nesting = 0
-        var commas = 0
-        var i = safeEnd - 1
-        while (i >= 0) {
-            when (text[i]) {
-                ')' -> nesting++
-                '(' -> {
-                    if (nesting == 0) return commas
-                    nesting--
+        val open = ArrayList<OpenBracket>()
+        // The last token on the same line, apart from spaces and comments.
+        var previous: IElementType? = null
+        val lexer = NostosLexerAdapter()
+        lexer.start(text, 0, caret.coerceAtMost(text.length), 0)
+        while (true) {
+            val type = lexer.tokenType ?: break
+            when (type) {
+                TokenType.WHITE_SPACE -> {
+                    val space = text.subSequence(lexer.tokenStart, lexer.tokenEnd)
+                    if (space.any { it == '\n' || it == '\r' }) previous = null
                 }
-                ',' -> if (nesting == 0) commas++
+                NostosTypes.COMMENT, NostosTypes.BLOCK_COMMENT -> {}
+                else -> {
+                    if (type in OPENING_BRACKETS) {
+                        open.add(OpenBracket(type, type == NostosTypes.LPAREN && previous in CALLEE_ENDS))
+                    } else if (type == NostosTypes.COMMA) {
+                        open.lastOrNull()?.let { it.commas++ }
+                    } else {
+                        CLOSING_BRACKETS[type]?.let { close(open, it) }
+                    }
+                    previous = type
+                }
             }
-            i--
+            lexer.advance()
         }
-        return -1
+        return open.lastOrNull { it.isCall }?.commas ?: -1
+    }
+
+    /**
+     * Closes the innermost bracket of one of the [openingTypes], and any
+     * unclosed brackets in it. A closing bracket that matches nothing is ignored.
+     */
+    private fun close(open: MutableList<OpenBracket>, openingTypes: Set<IElementType>) {
+        val index = open.indexOfLast { it.type in openingTypes }
+        if (index >= 0) open.subList(index, open.size).clear()
+    }
+
+    private class OpenBracket(val type: IElementType, val isCall: Boolean) {
+        var commas = 0
     }
 
     /**
@@ -223,5 +251,21 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
     companion object {
         private const val REQUEST_TIMEOUT_MS = 500L
         private const val NO_PARAMETERS_TEXT = "<no parameters>"
+
+        /** The opening brackets that each closing bracket may match. */
+        private val CLOSING_BRACKETS: Map<IElementType, Set<IElementType>> = mapOf(
+            NostosTypes.RPAREN to setOf(NostosTypes.LPAREN),
+            NostosTypes.RBRACKET to setOf(NostosTypes.LBRACKET),
+            NostosTypes.RBRACE to setOf(NostosTypes.LBRACE, NostosTypes.HASH_LBRACE, NostosTypes.PERCENT_LBRACE),
+            NostosTypes.INTERPOLATION_END to setOf(NostosTypes.INTERPOLATION_START),
+        )
+        private val OPENING_BRACKETS: Set<IElementType> = CLOSING_BRACKETS.values.flatten().toSet()
+
+        /** Tokens that may end the called expression. After any other token, `(` starts a tuple or a group. */
+        private val CALLEE_ENDS: Set<IElementType> = setOf(
+            NostosTypes.FUNCTION_NAME, NostosTypes.IDENTIFIER, NostosTypes.TYPE_NAME,
+            NostosTypes.SELF, NostosTypes.SELF_TYPE, NostosTypes.TO, NostosTypes.FROM, NostosTypes.PANIC,
+            NostosTypes.RPAREN, NostosTypes.RBRACKET,
+        )
     }
 }

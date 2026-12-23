@@ -53,7 +53,7 @@ class NostosLspParameterInfoHandlerTest {
         assertEquals("g: Int -> Int", handler.fallbackPresentation(signature))
     }
 
-    // computeCurrentParameterIndex — pure comma/paren counting.
+    // computeCurrentParameterIndex — counts the arguments before the caret.
 
     @Test
     fun parameterIndexIsZeroRightAfterTheOpeningParen() {
@@ -84,6 +84,98 @@ class NostosLspParameterInfoHandlerTest {
     @Test
     fun parameterIndexIsMinusOneAtStartOfDocument() {
         assertEquals(-1, handler.computeCurrentParameterIndex("foo(", 0))
+    }
+
+    private fun assertParameterIndex(expected: Int, textBeforeCaret: String) {
+        val index = handler.computeCurrentParameterIndex(textBeforeCaret, textBeforeCaret.length)
+        assertEquals(expected, index, "Parameter index after: $textBeforeCaret")
+    }
+
+    @Test
+    fun parameterIndexIgnoresCommasInClosedLists() {
+        assertParameterIndex(1, "f([1, 2], ")
+    }
+
+    @Test
+    fun parameterIndexIgnoresCommasInMapsSetsAndBlocks() {
+        assertParameterIndex(1, "f(%{1: 2, 3: 4}, ")
+        assertParameterIndex(1, "f(#{1, 2}, ")
+        assertParameterIndex(1, "f({ g(1, 2) }, ")
+    }
+
+    @Test
+    fun parameterIndexIgnoresCommasInAnOpenList() {
+        assertParameterIndex(0, "f([1, ")
+        assertParameterIndex(1, "f(0, [1, 2, ")
+    }
+
+    @Test
+    fun parameterIndexIgnoresCommasInTuples() {
+        assertParameterIndex(1, "f((1, 2), ")
+        assertParameterIndex(0, "f((1, ")
+        assertParameterIndex(1, "f(0, (1, 2, ")
+    }
+
+    @Test
+    fun parameterIndexIgnoresCommasInLambdaParameters() {
+        assertParameterIndex(1, "f((x, y) => x, ")
+    }
+
+    @Test
+    fun parameterIndexIgnoresStringContents() {
+        assertParameterIndex(1, "f(\"a, b\", ")
+        assertParameterIndex(1, "f('a, b', ")
+        assertParameterIndex(1, "f(\")\", ")
+        assertParameterIndex(1, "f(\"(\", ")
+        assertParameterIndex(1, "f(\"a\\\", b\", ")
+        assertParameterIndex(0, "f(\"a, ")
+    }
+
+    @Test
+    fun parameterIndexIgnoresComments() {
+        assertParameterIndex(1, "f(1, # a, b)\n")
+        assertParameterIndex(1, "f(1 #* a, (b *#, ")
+    }
+
+    @Test
+    fun parameterIndexHandlesStringInterpolation() {
+        assertParameterIndex(1, "f(\"\${g(1, 2)}, x\", ")
+        assertParameterIndex(1, "f(0, \"\${g(1, 2)}, ")
+        assertParameterIndex(2, "f(\"\${g(1, 2, ")
+    }
+
+    @Test
+    fun parameterIndexIsThatOfTheInnermostCall() {
+        assertParameterIndex(2, "f(1, g(1, 2, ")
+    }
+
+    @Test
+    fun parameterIndexHandlesConstructorsAndTypeArguments() {
+        assertParameterIndex(1, "Point([1, 2], ")
+        assertParameterIndex(1, "f[Int, String](1, ")
+        assertParameterIndex(1, "x.g(1, ")
+        assertParameterIndex(1, "f(1)(2, ")
+    }
+
+    @Test
+    fun parameterIndexIsMinusOneAfterTheCall() {
+        assertParameterIndex(-1, "f([1, 2], 3)")
+    }
+
+    @Test
+    fun parameterIndexIsMinusOneInATupleOutsideAnyCall() {
+        assertParameterIndex(-1, "x = (1, ")
+        assertParameterIndex(-1, "f(1)\n(2, ")
+    }
+
+    @Test
+    fun parameterIndexIgnoresUnmatchedClosingBrackets() {
+        assertParameterIndex(1, "f(1], ")
+    }
+
+    @Test
+    fun parameterIndexIgnoresTextAfterTheCaret() {
+        assertEquals(1, handler.computeCurrentParameterIndex("f([1, 2], 3, 4)", 10))
     }
 
     // activeSignature — selects the right signature, clamps the index.
