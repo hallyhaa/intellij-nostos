@@ -40,5 +40,5 @@ internal fun parseReplCompletions(response: Any?): List<String> {
     }
 }
 
-private fun JsonObject.stringField(name: String): String? =
+internal fun JsonObject.stringField(name: String): String? =
     get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString

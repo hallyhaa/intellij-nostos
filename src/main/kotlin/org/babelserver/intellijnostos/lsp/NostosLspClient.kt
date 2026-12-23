@@ -1,7 +1,6 @@
 package org.babelserver.intellijnostos.lsp
 
 import com.intellij.ide.projectView.ProjectView
-import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
@@ -46,17 +45,15 @@ class NostosLspClient(private val project: Project) : LanguageClient {
         // TODO: Remove along with persistCacheAfterCommit once nostos-lsp
         //  persists on its own: the cache persist chained after every commit
         //  would otherwise pop this balloon each time. The log line above
-        //  still records it.
-        if (params.type == MessageType.Info && message.startsWith("Built cache:")) return
+        //  still records it, and NostosBuildCacheAction confirms the builds
+        //  the user asked for.
+        if (params.type == MessageType.Info && isBuiltCacheMessage(message)) return
         val type = when (params.type) {
             MessageType.Error -> NotificationType.ERROR
             MessageType.Warning -> NotificationType.WARNING
             else -> NotificationType.INFORMATION
         }
-        NotificationGroupManager.getInstance()
-            .getNotificationGroup("Nostos")
-            .createNotification(message, type)
-            .notify(project)
+        showServerMessage(project, message, type)
     }
 
     override fun showMessageRequest(params: ShowMessageRequestParams) = null
