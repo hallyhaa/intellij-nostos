@@ -56,9 +56,22 @@ object NostosBinDiscovery {
         return bins
     }
 
-    /** The bin to run by default: the one flagged `default`, else the sole bin. */
-    fun defaultBin(bins: List<NostosBin>): NostosBin? =
-        bins.firstOrNull { it.isDefault } ?: bins.singleOrNull()
+    /** The bin to run among those hosted in one file: the one flagged `default`, else the first. */
+    fun preferredBin(hostedBins: List<NostosBin>): NostosBin? =
+        hostedBins.firstOrNull { it.isDefault } ?: hostedBins.firstOrNull()
+
+    /**
+     * What to pass to nostos in order to run [script] itself. A main.nos is run
+     * through its directory, so that its sibling modules are found. When the
+     * manifest in that directory declares `[[bin]]` entries, however, nostos
+     * picks the program from those, and the file has to be passed directly.
+     */
+    fun scriptTarget(script: File): File {
+        val dir = script.parentFile
+        if (script.name != "main.nos" || dir == null) return script
+        val directoryRunsBin = projectRoot(script) == dir && binsFor(script).isNotEmpty()
+        return if (directoryRunsBin) script else dir
+    }
 
     /** The Nostos module name of [file], derived from its path under the project root. */
     fun moduleOf(file: File): String? {

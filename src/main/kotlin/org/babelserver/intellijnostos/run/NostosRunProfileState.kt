@@ -55,15 +55,7 @@ class NostosRunProfileState(
             val projectDir = config.workingDirectory.ifBlank { config.project.basePath ?: "." }
             GeneralCommandLine(nostos, projectDir, "--bin", config.binName)
         } else {
-            // If the script is main.nos and has sibling .nos files, run the directory
-            // instead of the file — Nostos resolves modules relative to the directory.
-            val scriptFile = File(config.scriptPath)
-            val target = if (scriptFile.name == "main.nos") {
-                scriptFile.parent
-            } else {
-                config.scriptPath
-            }
-            GeneralCommandLine(nostos, target)
+            GeneralCommandLine(nostos, NostosBinDiscovery.scriptTarget(File(config.scriptPath)).path)
         }
 
         if (config.arguments.isNotBlank()) {

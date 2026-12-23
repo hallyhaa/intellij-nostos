@@ -36,6 +36,8 @@ class NostosRunLineMarkerContributor : RunLineMarkerContributor() {
             }
         }
 
+        if (!file.hasMain()) return null
+
         return Info(
             AllIcons.RunConfigurations.TestState.Run,
             ExecutorAction.getActions(1),

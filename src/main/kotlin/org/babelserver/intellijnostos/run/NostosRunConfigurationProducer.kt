@@ -4,8 +4,9 @@ import com.intellij.execution.actions.ConfigurationContext
 import com.intellij.execution.actions.LazyRunConfigurationProducer
 import com.intellij.execution.configurations.ConfigurationFactory
 import com.intellij.openapi.util.Ref
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
-import java.io.File
+import org.babelserver.intellijnostos.NostosFile
 
 class NostosRunConfigurationProducer : LazyRunConfigurationProducer<NostosRunConfiguration>() {
 
@@ -17,25 +18,16 @@ class NostosRunConfigurationProducer : LazyRunConfigurationProducer<NostosRunCon
         context: ConfigurationContext,
         sourceElement: Ref<PsiElement>
     ): Boolean {
-        val file = context.location?.virtualFile ?: return false
-        if (file.extension != "nos") return false
+        val target = targetOf(context) ?: return false
+        val bin = target.bin
 
-        configuration.scriptPath = file.path
-        configuration.workingDirectory = context.project.basePath ?: ""
-
-        // In a project that declares [[bin]] entry points, prefer running the
-        // default one over the bare file.
-        val bins = NostosBinDiscovery.binsFor(File(file.path))
-        val defaultBin = NostosBinDiscovery.defaultBin(bins)
-        if (defaultBin != null) {
-            val projectRoot = NostosBinDiscovery.projectRoot(File(file.path))
-            configuration.binName = defaultBin.name
-            if (projectRoot != null) configuration.workingDirectory = projectRoot.path
-            configuration.name = defaultBin.name
-        } else {
-            configuration.binName = ""
-            configuration.name = file.nameWithoutExtension
-        }
+        configuration.scriptPath = target.file.path
+        configuration.binName = bin?.name ?: ""
+        configuration.workingDirectory =
+            (if (bin != null) NostosBinDiscovery.projectRoot(target.file)?.path else null)
+                ?: context.project.basePath
+                ?: ""
+        configuration.name = bin?.name ?: target.file.nameWithoutExtension
         return true
     }
 
@@ -43,7 +35,22 @@ class NostosRunConfigurationProducer : LazyRunConfigurationProducer<NostosRunCon
         configuration: NostosRunConfiguration,
         context: ConfigurationContext
     ): Boolean {
-        val file = context.location?.virtualFile ?: return false
-        return configuration.scriptPath == file.path
+        val target = targetOf(context) ?: return false
+        return configuration.scriptPath == target.file.path &&
+            configuration.binName == (target.bin?.name ?: "")
+    }
+
+    private class Target(val file: VirtualFile, val bin: NostosBin?)
+
+    /**
+     * What running the file in [context] means: the `[[bin]]` entry point it
+     * hosts, or else the file itself if it has a `main`. Null if it has neither.
+     */
+    private fun targetOf(context: ConfigurationContext): Target? {
+        val psiFile = context.psiLocation?.containingFile as? NostosFile ?: return null
+        val file = psiFile.virtualFile ?: return null
+        val bin = NostosBinDiscovery.preferredBin(NostosBinDiscovery.binsInModule(file))
+        if (bin == null && !psiFile.hasMain()) return null
+        return Target(file, bin)
     }
 }

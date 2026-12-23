@@ -50,23 +50,29 @@ class NostosBinDiscoveryTest {
     }
 
     @Test
-    fun defaultBinPrefersTheDefaultFlagThenASoleBin() {
-        assertEquals(
-            "b",
-            NostosBinDiscovery.defaultBin(
-                listOf(NostosBin("a", "a.main", false), NostosBin("b", "b.main", true))
-            )?.name,
-        )
-        assertEquals(
-            "only",
-            NostosBinDiscovery.defaultBin(listOf(NostosBin("only", "only.main", false)))?.name,
-        )
-        assertNull(
-            NostosBinDiscovery.defaultBin(
-                listOf(NostosBin("a", "a.main", false), NostosBin("b", "b.main", false))
-            )
-        )
-        assertNull(NostosBinDiscovery.defaultBin(emptyList()))
+    fun preferredBinIsTheDefaultOneThenTheFirst() {
+        val a = NostosBin("a", "a.main", false)
+        val b = NostosBin("b", "a.other", false)
+        assertEquals("b", NostosBinDiscovery.preferredBin(listOf(a, b.copy(isDefault = true)))?.name)
+        assertEquals("a", NostosBinDiscovery.preferredBin(listOf(a, b))?.name)
+        assertNull(NostosBinDiscovery.preferredBin(emptyList()))
+    }
+
+    @Test
+    fun mainIsRunThroughItsDirectoryWhenThereAreNoBins() {
+        manifest("bin = []\n\n[project]\nname = \"demo\"\n")
+        assertEquals(projectDir, NostosBinDiscovery.scriptTarget(touch("main.nos")))
+        val other = touch("day01.nos")
+        assertEquals(other, NostosBinDiscovery.scriptTarget(other))
+    }
+
+    @Test
+    fun mainIsRunAsAFileWhenItsDirectoryDeclaresBins() {
+        manifest("[[bin]]\nname = \"server\"\nentry = \"server.main\"\n")
+        val main = touch("main.nos")
+        assertEquals(main, NostosBinDiscovery.scriptTarget(main))
+        val nested = touch("sub/main.nos")
+        assertEquals(nested.parentFile, NostosBinDiscovery.scriptTarget(nested))
     }
 
     @Test
