@@ -90,6 +90,38 @@ class NostosProjectRootTest {
         assertTrue(NostosProjectRoot.findManifests(tempDir, maxDepth = 2).isEmpty())
     }
 
+    // lookUp — the root for a start or a manual restart.
+
+    @Test
+    fun lookUpFindsAManifestAddedAfterThePreviousStart() {
+        val app = createManifestIn("app")
+        assertEquals(app.absolutePath, NostosProjectRoot.lookUp(tempDir.absolutePath, tempDir.absolutePath))
+    }
+
+    @Test
+    fun lookUpDropsAPreviousRootWhoseManifestIsGone() {
+        val previous = File(tempDir, "old").apply { mkdirs() }
+        val app = createManifestIn("app")
+        assertEquals(app.absolutePath, NostosProjectRoot.lookUp(tempDir.absolutePath, previous.absolutePath))
+    }
+
+    @Test
+    fun lookUpKeepsAPreviousRootBelowTheScanDepth() {
+        val deep = createManifestIn("a/b/c/d/e")
+        assertEquals(deep.absolutePath, NostosProjectRoot.lookUp(tempDir.absolutePath, deep.absolutePath))
+    }
+
+    @Test
+    fun lookUpFallsBackToBasePathWithoutManifests() {
+        assertEquals(tempDir.absolutePath, NostosProjectRoot.lookUp(tempDir.absolutePath, null))
+    }
+
+    private fun createManifestIn(path: String): File =
+        File(tempDir, path).apply {
+            mkdirs()
+            File(this, "nostos.toml").writeText("")
+        }
+
     // chooseManifestTarget — where a generated nostos.toml should go.
 
     @Test

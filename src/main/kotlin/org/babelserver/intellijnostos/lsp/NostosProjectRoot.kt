@@ -42,6 +42,21 @@ internal object NostosProjectRoot {
     }
 
     /**
+     * Looks up the LSP root from the manifests currently on disk.
+     *
+     * [previousRoot] is a candidate too as long as it still holds a manifest,
+     * since it may lie deeper than [findManifests] scans.
+     *
+     * @param basePath the IntelliJ project base path, or null if unknown
+     * @param previousRoot the root used by the last server start, if any
+     */
+    fun lookUp(basePath: String?, previousRoot: String?): String? {
+        val previousManifest = previousRoot?.let { File(it, MANIFEST_NAME) }?.takeIf { it.isFile }?.absolutePath
+        val manifests = basePath?.let { findManifests(File(it)) }.orEmpty()
+        return choose(manifests + listOfNotNull(previousManifest), basePath)
+    }
+
+    /**
      * Chooses which directory a freshly generated `nostos.toml` should go in,
      * for a project that has `.nos` files but no manifest yet.
      *

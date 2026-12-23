@@ -83,9 +83,10 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     )
 
     /**
-     * Guards [state], [session], [generation], [pendingRestart] and
-     * [restartPolicy]. Held only for short state transitions, never while
-     * waiting for the server, so that the EDT can take it.
+     * Guards [state], [session], [generation], [pendingRestart],
+     * [restartPolicy] and writes to [lastLspRoot]. Held only for short state
+     * transitions, never while waiting for the server, so that the EDT can
+     * take it.
      */
     private val lock = Any()
 
@@ -131,7 +132,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     private val changeDebounceLazy = lazy { Alarm(Alarm.ThreadToUse.SWING_THREAD, this) }
     private val changeDebounce by changeDebounceLazy
 
-    /** Workspace root last handed to nostos-lsp, reused when restarting. */
+    /** Workspace root last handed to nostos-lsp, reused when restarting after a crash. */
     @Volatile
     private var lastLspRoot: String? = null
 
@@ -188,8 +189,8 @@ class NostosLspServerManager(private val project: Project) : Disposable {
                     abandonStart(attempt)
                     return@executeNonCancelableSection
                 }
-                val rootDir = lspRoot ?: lastLspRoot ?: defaultLspRoot()
-                lastLspRoot = rootDir
+                val rootDir = lspRoot ?: lastLspRoot ?: lookUpLspRoot()
+                if (!claimRoot(attempt, rootDir)) return@executeNonCancelableSection
                 log.info("Starting nostos-lsp: $lspPath (root: $rootDir)")
                 process = ProcessBuilder(lspPath)
                     .directory(File(rootDir ?: "."))
@@ -207,14 +208,20 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     @TestOnly
     internal fun startWith(process: Process, rootDir: String) {
         val attempt = synchronized(lock) { beginStart() }
-        lastLspRoot = rootDir
+        if (!claimRoot(attempt, rootDir)) return
         connect(attempt, process, rootDir)
     }
 
-    private fun defaultLspRoot(): String? {
-        val basePath = project.basePath ?: return null
-        return NostosProjectRoot.choose(NostosProjectRoot.findManifests(File(basePath)), basePath)
+    /**
+     * Records [rootDir] as the workspace root, unless [attempt] was superseded
+     * meanwhile. A superseded start must not overwrite the root of a newer one.
+     */
+    private fun claimRoot(attempt: Int, rootDir: String?): Boolean = synchronized(lock) {
+        (generation == attempt).also { if (it) lastLspRoot = rootDir }
     }
+
+    /** Finds the workspace root from the manifests currently on disk. */
+    private fun lookUpLspRoot(): String? = NostosProjectRoot.lookUp(project.basePath, lastLspRoot)
 
     /** Locates nostos-lsp, or returns null (after notifying the user if asked to) when it cannot be used. */
     private fun findUsableLsp(notifyIfMissing: Boolean): String? {
@@ -647,7 +654,8 @@ class NostosLspServerManager(private val project: Project) : Disposable {
      *
      * @param newRoot when non-null, the workspace root to re-root the server at
      *   (used after a nostos.toml is generated in a directory other than the
-     *   current root). When null, the previous root is reused.
+     *   current root). When null, the root is looked up again, so that a
+     *   manifest added, moved or deleted since the last start is respected.
      */
     internal fun restart(newRoot: String? = null) {
         log.info("Restarting nostos-lsp${newRoot?.let { " (root: $it)" } ?: ""}")
@@ -665,7 +673,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
             close(it, graceful = true)
             clearServerResults(it)
         }
-        launch(attempt, notifyIfMissing = true, lspRoot = newRoot)
+        launch(attempt, notifyIfMissing = true, lspRoot = newRoot ?: lookUpLspRoot())
     }
 
     /** Restarts the server from any thread, with a progress indicator. */
