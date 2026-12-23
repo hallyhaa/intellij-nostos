@@ -17,10 +17,13 @@ class NostosBraceMatcher : PairedBraceMatcher {
     override fun getCodeConstructStart(file: PsiFile, openingBraceOffset: Int) = openingBraceOffset
 
     companion object {
+        /** Pairs that share a closing brace must agree on being structural, or structural braces are miscounted. */
         private val PAIRS = arrayOf(
             BracePair(NostosTypes.LPAREN, NostosTypes.RPAREN, false),
             BracePair(NostosTypes.LBRACKET, NostosTypes.RBRACKET, false),
             BracePair(NostosTypes.LBRACE, NostosTypes.RBRACE, true),
+            BracePair(NostosTypes.PERCENT_LBRACE, NostosTypes.RBRACE, true),
+            BracePair(NostosTypes.HASH_LBRACE, NostosTypes.RBRACE, true),
         )
         private val ALLOWED_AFTER_PAIR = setOf(
             TokenType.WHITE_SPACE, NostosTypes.COMMENT, NostosTypes.BLOCK_COMMENT,

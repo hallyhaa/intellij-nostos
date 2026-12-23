@@ -40,6 +40,38 @@ class NostosBraceMatcherTest : BasePlatformTestCase() {
         doMatchBrace("spawn { worker() <caret>}", "spawn <caret>{ worker() }")
     }
 
+    // ==================== Map and set braces ====================
+
+    fun testMatchMapBraceForward() {
+        doMatchBrace("m = <caret>%{\"a\": 1}", "m = %{\"a\": 1}<caret>")
+    }
+
+    fun testMatchMapBraceBackward() {
+        doMatchBrace("m = %{\"a\": 1<caret>}", "m = <caret>%{\"a\": 1}")
+    }
+
+    fun testMatchSetBraceForward() {
+        doMatchBrace("s = <caret>#{1, 2}", "s = #{1, 2}<caret>")
+    }
+
+    fun testMatchSetBraceBackward() {
+        doMatchBrace("s = #{1, 2<caret>}", "s = <caret>#{1, 2}")
+    }
+
+    fun testMatchBlockAroundMapAndSet() {
+        doMatchBrace("main() = <caret>{ f(%{1: 2}, #{3}) }", "main() = { f(%{1: 2}, #{3}) }<caret>")
+        doMatchBrace("main() = { f(%{1: 2}, #{3}) <caret>}", "main() = <caret>{ f(%{1: 2}, #{3}) }")
+    }
+
+    fun testMatchMapAndSetInsideBlock() {
+        doMatchBrace("main() = { f(%{1: 2<caret>}, #{3}) }", "main() = { f(<caret>%{1: 2}, #{3}) }")
+        doMatchBrace("main() = { f(%{1: 2}, #{3<caret>}) }", "main() = { f(%{1: 2}, <caret>#{3}) }")
+    }
+
+    fun testMatchMapAroundSet() {
+        doMatchBrace("m = <caret>%{1: #{2}, 3: #{4}}", "m = %{1: #{2}, 3: #{4}}<caret>")
+    }
+
     // ==================== Nested ====================
 
     fun testMatchNestedParens() {
