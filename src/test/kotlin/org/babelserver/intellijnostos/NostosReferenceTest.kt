@@ -84,6 +84,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
             helper(x: Int) -> Int = x + 1
         """.trimIndent())
         myFixture.configureByText("main.nos", """
+            use helpers.{helper}
             result = hel<caret>per(42)
         """.trimIndent())
         val resolved = resolveAtCaret()
@@ -97,6 +98,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
             type Colour = Red | Green | Blue
         """.trimIndent())
         myFixture.configureByText("main.nos", """
+            use types.{Colour}
             paint(c: Colo<caret>ur) -> Int = 0
         """.trimIndent())
         val resolved = resolveAtCaret()
@@ -265,6 +267,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
             module Math
                 square(x: Int) -> Int = x * x
             end
+            use Math.{square}
             result = squa<caret>re(5)
         """.trimIndent())
         val resolved = resolveAtCaret()
@@ -309,6 +312,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
             module Shapes
                 type Circle = { radius: Float }
             end
+            use Shapes.{Circle}
             draw(c: Circl<caret>e) -> Int = 0
         """.trimIndent())
         val resolved = resolveAtCaret()
@@ -322,6 +326,7 @@ class NostosReferenceTest : BasePlatformTestCase() {
                     show(self) -> String
                 end
             end
+            use Traits.{Showable}
             display(s: Showab<caret>le) -> String = s.show()
         """.trimIndent())
         val resolved = resolveAtCaret()

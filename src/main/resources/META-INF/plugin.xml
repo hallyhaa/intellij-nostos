@@ -106,6 +106,8 @@
         <lang.findUsagesProvider
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosFindUsagesProvider"/>
+        <referencesSearch
+            implementation="org.babelserver.intellijnostos.NostosAliasReferencesSearcher"/>
         <lang.documentationProvider
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosLspDocumentationProvider"/>
@@ -154,7 +156,7 @@
         <gotoSymbolContributor
             implementation="org.babelserver.intellijnostos.lsp.NostosWorkspaceSymbolContributor"/>
         <codeInsight.daemonBoundCodeVisionProvider
-            implementation="org.babelserver.intellijnostos.lsp.NostosReferencesCodeVisionProvider"/>
+            implementation="org.babelserver.intellijnostos.NostosReferencesCodeVisionProvider"/>
         <callHierarchyProvider
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.lsp.NostosCallHierarchyProvider"/>

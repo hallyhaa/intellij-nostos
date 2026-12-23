@@ -12,10 +12,10 @@ abstract class NostosRefExprMixin(node: ASTNode) : NostosExprImpl(node) {
         val nameNode = node.findChildByType(NostosTypes.IDENTIFIER)
             ?: node.findChildByType(NostosTypes.FUNCTION_NAME)
             ?: return typeReference()
-        return NostosReference(this, nameNode.text)
+        return NostosReference(this, nameNode)
     }
 
     /** An uppercase name is a constructor, a type or a module. */
     private fun typeReference(): PsiReference? =
-        node.findChildByType(NostosTypes.TYPE_NAME)?.let { NostosTypeReference(this, it.text) }
+        node.findChildByType(NostosTypes.TYPE_NAME)?.let { NostosTypeReference(this, it) }
 }

@@ -1,42 +1,41 @@
 package org.babelserver.intellijnostos
 
 import com.intellij.codeInsight.lookup.LookupElementBuilder
-import com.intellij.openapi.util.TextRange
+import com.intellij.lang.ASTNode
 import com.intellij.psi.*
-import com.intellij.psi.impl.source.resolve.ResolveCache
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.PlatformIcons
 import org.babelserver.intellijnostos.psi.*
 
 /**
- * Reference from a ref_expr (identifier usage) to its declaration.
- * Resolves IDENTIFIER and FUNCTION_NAME tokens to fn_decl, var_decl,
- * const_decl, mvar_decl, binding_decl, param, etc.
+ * Reference from a ref_expr (identifier usage) to its declaration: a local
+ * name, or else what [NostosModules] finds for it.
  */
-class NostosReference(element: PsiElement, private val nameText: String) :
-    PsiReferenceBase<PsiElement>(element, TextRange(0, element.textLength)) {
+class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(element, leaf) {
 
-    override fun resolve(): PsiElement? =
-        // Cache the resolution per reference; it is invalidated automatically on
-        // PSI change. resolve() is called many times per highlighting pass and
-        // per keystroke, and doResolve() can scan every file in the project.
-        ResolveCache.getInstance(element.project).resolveWithCaching(this, RESOLVER, false, false)
+    override fun findTargets(): List<PsiElement> =
+        resolveLocal(element)?.let(::listOf) ?: resolveInExpression(element, nameText)
 
-    private fun doResolve(): PsiElement? =
-        resolveLocal(element) ?: resolveInFile(element.containingFile) ?: resolveAcrossFiles()
+    /** Whether the name is a parameter or a variable in the code around it. */
+    internal fun isLocal(): Boolean = resolveLocal(element) != null
+
+    override fun isAlias(): Boolean = !isLocal() && NostosModules.isImportAlias(element, nameText)
 
     override fun getVariants(): Array<Any> {
         val result = mutableListOf<LookupElementBuilder>()
         val seen = mutableSetOf<String>()
 
-        fun addNamed(named: NostosNamedElement) {
-            val name = named.name ?: return
+        fun add(name: String, named: NostosNamedElement) {
             if (!seen.add(name)) return
             result.add(
                 LookupElementBuilder.create(named, name)
                     .withIcon(iconFor(named))
                     .withTypeText(typeTextFor(named))
             )
+        }
+
+        fun addNamed(named: NostosNamedElement) {
+            named.name?.let { add(it, named) }
         }
 
         fun addRaw(name: String, psiElement: PsiElement, typeText: String) {
@@ -51,14 +50,9 @@ class NostosReference(element: PsiElement, private val nameText: String) :
         // Local scope
         collectLocalVariants(element, ::addNamed, ::addRaw)
 
-        // File-level declarations
-        collectFileVariants(element.containingFile, ::addNamed)
-
-        // Cross-file declarations (cached project-wide .nos file list)
-        val thisFile = element.containingFile
-        for (psiFile in NostosResolveSupport.projectNosFiles(element.project)) {
-            if (psiFile == thisFile) continue
-            collectFileVariants(psiFile, ::addNamed)
+        // The module itself, the modules around it, and imports
+        for ((name, named) in NostosModules.visibleDeclarations(element)) {
+            if (named !is NostosTypeVariant) add(name, named)
         }
 
         return result.toTypedArray()
@@ -93,17 +87,6 @@ class NostosReference(element: PsiElement, private val nameText: String) :
                 }
             }
             scope = scope.parent
-        }
-    }
-
-    private fun collectFileVariants(file: PsiFile, add: (NostosNamedElement) -> Unit) {
-        for (child in file.children) {
-            if (child is NostosNamedElement) add(child)
-            if (child is NostosModuleDecl) {
-                for (moduleChild in child.children) {
-                    if (moduleChild is NostosNamedElement) add(moduleChild)
-                }
-            }
         }
     }
 
@@ -145,16 +128,6 @@ class NostosReference(element: PsiElement, private val nameText: String) :
             NostosTypes.MODULE_DECL -> "module"
             else -> null
         }
-    }
-
-    override fun handleElementRename(newElementName: String): PsiElement {
-        val nameNode = element.node.findChildByType(NostosTypes.IDENTIFIER)
-            ?: element.node.findChildByType(NostosTypes.FUNCTION_NAME)
-            ?: return element
-        val newNode = org.babelserver.intellijnostos.psi.impl.NostosElementFactory
-            .createIdentifier(element.project, newElementName, nameNode.elementType)
-        nameNode.treeParent.replaceChild(nameNode, newNode)
-        return element
     }
 
     /**
@@ -236,41 +209,4 @@ class NostosReference(element: PsiElement, private val nameText: String) :
         } else {
             null
         }
-
-    /**
-     * Resolve at file level — look for all top-level declarations.
-     */
-    private fun resolveInFile(file: PsiFile): PsiElement? {
-        for (child in file.children) {
-            if (child is NostosNamedElement && child.name == nameText) return child
-            // Also check inside modules
-            if (child is NostosModuleDecl) {
-                findInModule(child)?.let { return it }
-            }
-        }
-        return null
-    }
-
-    private fun findInModule(module: NostosModuleDecl): PsiElement? {
-        for (child in module.children) {
-            if (child is NostosNamedElement && child.name == nameText) return child
-        }
-        return null
-    }
-
-    /**
-     * Cross-file resolution: scan all .nos files in the project (cached list).
-     */
-    private fun resolveAcrossFiles(): PsiElement? {
-        val thisFile = element.containingFile
-        for (psiFile in NostosResolveSupport.projectNosFiles(element.project)) {
-            if (psiFile == thisFile) continue
-            resolveInFile(psiFile)?.let { return it }
-        }
-        return null
-    }
-
-    private companion object {
-        private val RESOLVER = ResolveCache.Resolver { ref, _ -> (ref as NostosReference).doResolve() }
-    }
 }

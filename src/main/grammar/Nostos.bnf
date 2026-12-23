@@ -21,6 +21,9 @@
 
   // Reference mixins for usage sites
   mixin("ref_expr")="org.babelserver.intellijnostos.psi.impl.NostosRefExprMixin"
+  mixin("dot_expr")="org.babelserver.intellijnostos.psi.impl.NostosDotExprMixin"
+  mixin("use_path")="org.babelserver.intellijnostos.psi.impl.NostosUsePathMixin"
+  mixin("use_import_list")="org.babelserver.intellijnostos.psi.impl.NostosUseImportListMixin"
   mixin("simple_type|generic_type|constructor_pattern")="org.babelserver.intellijnostos.psi.impl.NostosTypeRefMixin"
 
   tokens=[

@@ -40,13 +40,6 @@ class NostosLspFeaturesNoServerTest : BasePlatformTestCase() {
         assertNull(factory.createHighlightUsagesHandler(myFixture.editor, file))
     }
 
-    fun testCodeVisionEmptyWithoutServer() {
-        val file = myFixture.configureByText("a.nos", "main() = 1")
-        val provider = NostosReferencesCodeVisionProvider()
-        val entries = provider.computeForEditor(myFixture.editor, file)
-        assertTrue(entries.isEmpty())
-    }
-
     fun testCallHierarchyTargetNullWithoutServer() {
         myFixture.configureByText("a.nos", "main() = 1")
         val provider = NostosCallHierarchyProvider()

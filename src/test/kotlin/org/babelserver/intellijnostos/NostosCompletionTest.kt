@@ -141,12 +141,46 @@ class NostosCompletionTest : BasePlatformTestCase() {
             helpFormat() -> String = "fmt"
         """.trimIndent())
         myFixture.configureByText("main.nos", """
+            use helpers.{helper, helpFormat}
             result = hel<caret>
         """.trimIndent())
         val lookups = myFixture.completeBasic()
         assertNotNull("Expected completion results", lookups)
         val texts = lookups.map { it.lookupString }
         assertContainsElements(texts, "helper", "helpFormat")
+    }
+
+    fun testCompletionLeavesOutNamesThatAreNotImported() {
+        myFixture.addFileToProject("helpers.nos", "pub helpOne() = 1\npub helpTwo() = 2\nhelpPrivate() = 3\n")
+        myFixture.addFileToProject("others.nos", "pub helpOther() = 1\n")
+        myFixture.configureByText("main.nos", "use helpers.*\nresult = help<caret>")
+        val texts = myFixture.completeBasic().map { it.lookupString }
+        assertContainsElements(texts, "helpOne", "helpTwo")
+        assertDoesntContain(texts, "helpPrivate", "helpOther")
+    }
+
+    fun testCompletionUsesAliases() {
+        myFixture.addFileToProject("helpers.nos", "pub helper() = 1\n")
+        myFixture.configureByText("main.nos", "use helpers.{helper as assistOne}\nassistTwo() = 2\nresult = assist<caret>")
+        val texts = myFixture.completeBasic().map { it.lookupString }
+        assertContainsElements(texts, "assistOne", "assistTwo")
+        assertDoesntContain(texts, "helper")
+    }
+
+    fun testTypeCompletionLeavesOutTypesThatAreNotImported() {
+        myFixture.addFileToProject("types.nos", "pub type ShapeA = Int\npub type ShapeB = Int\npub type ShapeC = Int\n")
+        myFixture.configureByText("main.nos", "use types.{ShapeA, ShapeB}\ndraw(s: Shape<caret>) = 0")
+        val texts = myFixture.completeBasic().map { it.lookupString }
+        assertContainsElements(texts, "ShapeA", "ShapeB")
+        assertDoesntContain(texts, "ShapeC")
+    }
+
+    fun testQualifiedTypeCompletion() {
+        myFixture.addFileToProject("types.nos", "pub type ShapeA = Int\npub type ShapeB = Int\n")
+        myFixture.configureByText("main.nos", "type ShapeOwn = Int\ndraw(s: types.Shape<caret>) = 0")
+        val texts = myFixture.completeBasic().map { it.lookupString }
+        assertContainsElements(texts, "ShapeA", "ShapeB")
+        assertDoesntContain(texts, "ShapeOwn")
     }
 
     fun testFileLevelDeclarationsAlwaysVisible() {

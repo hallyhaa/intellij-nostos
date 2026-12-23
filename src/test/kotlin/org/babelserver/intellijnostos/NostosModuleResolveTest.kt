@@ -1,0 +1,191 @@
+package org.babelserver.intellijnostos
+
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiPolyVariantReference
+import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import org.babelserver.intellijnostos.lsp.canReferTo
+import org.babelserver.intellijnostos.psi.NostosFnDecl
+import org.babelserver.intellijnostos.psi.NostosModuleDecl
+import org.babelserver.intellijnostos.psi.NostosNamedElement
+
+/** Two modules, `a` and `b`, both have a function `area`. */
+class NostosModuleResolveTest : BasePlatformTestCase() {
+
+    private lateinit var a: PsiFile
+    private lateinit var b: PsiFile
+
+    override fun setUp() {
+        super.setUp()
+        a = myFixture.addFileToProject("a.nos", "pub area(x: Int) = x\n")
+        b = myFixture.addFileToProject("b.nos", "pub area(x: Int) = x * x\nsecret() = 1\npub type Box = Box(Int)\n")
+    }
+
+    // ==================== Imports ====================
+
+    fun testNamedImport() = assertResolvesTo(b, "use b.{area}\nr = ar<caret>ea(2)")
+
+    fun testSingleImport() = assertResolvesTo(b, "use b.area\nr = ar<caret>ea(2)")
+
+    fun testWildcardImport() = assertResolvesTo(b, "use b.*\nr = ar<caret>ea(2)")
+
+    fun testAliasInBraces() = assertResolvesTo(b, "use b.{area as size}\nr = si<caret>ze(2)")
+
+    fun testAliasOfSingleImport() = assertResolvesTo(b, "use b.area as size\nr = si<caret>ze(2)")
+
+    fun testAliasHidesTheOriginalName() = assertUnresolved("use b.{area as size}\nr = ar<caret>ea(2)")
+
+    fun testNameThatIsNotImported() = assertUnresolved("r = ar<caret>ea(2)")
+
+    fun testNameWithOneDeclarationElsewhereIsStillNotImported() = assertUnresolved("r = sec<caret>ret()")
+
+    fun testWildcardLeavesOutPrivateNames() = assertUnresolved("use b.*\nr = sec<caret>ret()")
+
+    fun testWildcardIncludesVariantsOfPublicTypes() = assertResolvesTo(b, "use b.*\nr = Bo<caret>x(2)")
+
+    fun testImportFromTwoModulesGivesBoth() {
+        val targets = targetsAtCaret("use a.{area}\nuse b.{area}\nr = ar<caret>ea(2)")
+        assertEquals(setOf(a, b), targets.map { it.containingFile }.toSet())
+    }
+
+    fun testImportedNamesAreReferences() {
+        assertResolvesTo(b, "use b.{ar<caret>ea}")
+        assertResolvesTo(b, "use b.ar<caret>ea")
+        assertEquals(listOf(b), targetsAtCaret("use <caret>b.{area}"))
+    }
+
+    // ==================== Own module ====================
+
+    fun testOwnDeclarationWinsOverImport() {
+        val target = targetsAtCaret("use b.*\narea(x: Int) = 0\nr = ar<caret>ea(2)").single()
+        assertEquals(myFixture.file, target.containingFile)
+    }
+
+    fun testOwnModuleBlockWinsOverFile() {
+        val target = targetsAtCaret("area(x) = 0\nmodule M\n  area(x) = 1\n  r() = ar<caret>ea(2)\nend").single()
+        assertNotNull(PsiTreeUtil.getParentOfType(target, NostosModuleDecl::class.java))
+    }
+
+    fun testModuleBlockSeesTheFileAroundIt() {
+        val target = targetsAtCaret("helper(x) = 0\nmodule M\n  r() = hel<caret>per(2)\nend").single()
+        assertEquals("helper", (target as NostosNamedElement).name)
+    }
+
+    fun testNameInModuleBlockIsNotVisibleOutside() =
+        assertUnresolved("module M\n  pub inner(x) = 1\nend\nr = inn<caret>er(2)")
+
+    // ==================== Qualified names ====================
+
+    fun testQualifiedCall() {
+        assertResolvesTo(a, "r = a.ar<caret>ea(2)")
+        assertResolvesTo(b, "r = b.ar<caret>ea(2)")
+    }
+
+    fun testQualifierIsAReferenceToTheModule() = assertEquals(listOf(b), targetsAtCaret("r = <caret>b.area(2)"))
+
+    fun testQualifiedCallIntoModuleBlock() {
+        val target = targetsAtCaret("module M\n  pub inner(x) = 1\nend\nr = M.inn<caret>er(2)").single()
+        assertEquals("inner", (target as NostosNamedElement).name)
+    }
+
+    fun testQualifiedType() = assertResolvesTo(b, "f(x: b.Bo<caret>x) = 0")
+
+    fun testFileInSubdirectory() {
+        val circle = myFixture.addFileToProject("shapes/circle.nos", "pub area(r: Int) = r\n")
+        assertResolvesTo(circle, "use shapes.circle.{area}\nr = ar<caret>ea(2)")
+        assertResolvesTo(circle, "r = shapes.circle.ar<caret>ea(2)")
+        assertResolvesTo(circle, "use shapes.{circle}\nr = circle.ar<caret>ea(2)")
+    }
+
+    fun testModulePathStartsAtTheManifest() {
+        myFixture.addFileToProject("app/nostos.toml", "")
+        val util = myFixture.addFileToProject("app/util.nos", "pub area(r: Int) = r\n")
+        val main = myFixture.addFileToProject("app/main.nos", "use util.{area}\nr = area(2)\n")
+        myFixture.configureFromExistingVirtualFile(main.virtualFile)
+        myFixture.editor.caretModel.moveToOffset(main.text.lastIndexOf("area"))
+        assertEquals(util, targetsAtCaret().single().containingFile)
+    }
+
+    fun testMemberOfALocalValueIsNotLookedUpInAModule() = assertUnresolved("f(b) = b.ar<caret>ea(2)")
+
+    // ==================== Find Usages ====================
+
+    fun testFindUsagesKeepsModulesApart() {
+        myFixture.addFileToProject("useA.nos", "use a.{area}\nr = area(1)\n")
+        myFixture.addFileToProject("useB.nos", "use b.*\nr = area(1) + b.area(2)\n")
+        myFixture.addFileToProject("neither.nos", "r = area(1)\n")
+
+        assertEquals(listOf("useA.nos", "useA.nos"), filesWithUsagesOf(a))
+        assertEquals(listOf("useB.nos", "useB.nos"), filesWithUsagesOf(b))
+    }
+
+    fun testFindUsagesIncludesAliases() {
+        myFixture.addFileToProject("aliasB.nos", "use b.{area as size}\nr = size(1) + size(2)\n")
+        myFixture.addFileToProject("aliasA.nos", "use a.area as size\nr = size(1)\n")
+
+        assertEquals(listOf("aliasA.nos", "aliasA.nos"), filesWithUsagesOf(a))
+        assertEquals(listOf("aliasB.nos", "aliasB.nos", "aliasB.nos"), filesWithUsagesOf(b))
+    }
+
+    fun testFindUsagesOfModuleIncludesAliases() {
+        myFixture.addFileToProject("shapes/circle.nos", "pub area(r: Int) = r\n")
+        val main = myFixture.addFileToProject("main.nos", "use shapes.{circle as c}\nr = c.area(1)\n")
+        val circle = (main.findReferenceAt(main.text.indexOf("circle")) as PsiPolyVariantReference).resolve()!!
+        assertEquals(2, myFixture.findUsages(circle).size)
+    }
+
+    fun testRenameKeepsAliases() {
+        val user = myFixture.addFileToProject("alias.nos", "use b.{area as size}\nr = size(1) + b.area(2)\n")
+        myFixture.renameElement(areaIn(b), "surface")
+        assertEquals("use b.{surface as size}\nr = size(1) + b.surface(2)\n", user.text)
+    }
+
+    private fun filesWithUsagesOf(file: PsiFile): List<String> =
+        myFixture.findUsages(areaIn(file)).map { it.element!!.containingFile.name }.sorted()
+
+    // ==================== Answers from the language server ====================
+
+    fun testServerAnswerInAModuleThatIsNotImportedIsRejected() {
+        assertFalse(canReferToAreaInB("r = ar<caret>ea(2)"))
+        assertFalse(canReferToAreaInB("use b.{Box}\nr = ar<caret>ea(2)"))
+    }
+
+    fun testServerAnswerForAMethodCallIsAccepted() = assertTrue(canReferToAreaInB("f(p) = p.ar<caret>ea()"))
+
+    fun testServerAnswerInAnotherProjectIsAccepted() {
+        myFixture.addFileToProject("lib/nostos.toml", "")
+        val lib = myFixture.addFileToProject("lib/lib.nos", "pub area(x: Int) = x\n")
+        assertTrue(canReferTo("r = ar<caret>ea(2)", areaIn(lib)))
+    }
+
+    private fun canReferToAreaInB(text: String) = canReferTo(text, areaIn(b))
+
+    private fun canReferTo(text: String, target: PsiElement): Boolean {
+        myFixture.configureByText("main.nos", text)
+        val offset = myFixture.caretOffset
+        val reference = myFixture.file.findReferenceAt(offset) as? NostosNameReference
+        return canReferTo(myFixture.file.findElementAt(offset)!!, reference, target)
+    }
+
+    // ==================== Helpers ====================
+
+    private fun areaIn(file: PsiFile): NostosFnDecl =
+        PsiTreeUtil.findChildrenOfType(file, NostosFnDecl::class.java).first { (it as NostosNamedElement).name == "area" }
+
+    private fun assertResolvesTo(file: PsiFile, text: String) =
+        assertEquals(file, targetsAtCaret(text).single().containingFile)
+
+    private fun assertUnresolved(text: String) = assertEmpty(targetsAtCaret(text))
+
+    private fun targetsAtCaret(text: String): List<PsiElement> {
+        myFixture.configureByText("main.nos", text)
+        return targetsAtCaret()
+    }
+
+    private fun targetsAtCaret(): List<PsiElement> {
+        val reference = myFixture.file.findReferenceAt(myFixture.caretOffset)
+        assertNotNull("Expected a reference at the caret", reference)
+        return (reference as PsiPolyVariantReference).multiResolve(false).mapNotNull { it.element }
+    }
+}
