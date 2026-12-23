@@ -14,10 +14,14 @@ import org.babelserver.intellijnostos.psi.*
 class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(element, leaf) {
 
     override fun findTargets(): List<PsiElement> =
-        resolveLocal(element)?.let(::listOf) ?: resolveInExpression(element, nameText)
+        findLocal()?.let(::listOf) ?: resolveInExpression(element, nameText)
 
     /** Whether the name is a parameter or a variable in the code around it. */
-    internal fun isLocal(): Boolean = resolveLocal(element) != null
+    internal fun isLocal(): Boolean = findLocal() != null
+
+    /** The local declaration of the name, which is the name itself in the `x = 1` that introduces it. */
+    private fun findLocal(): PsiElement? =
+        resolveLocal(element) ?: element.takeIf { NostosLocalBindings.isIntroducedAt(it) }
 
     override fun isAlias(): Boolean = !isLocal() && NostosModules.isImportAlias(element, nameText)
 
@@ -75,10 +79,13 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
                     addParams(scope.paramList, addNamed)
                     scope.param?.let { (it as? NostosNamedElement)?.let(addNamed) }
                 }
-                is NostosBlockExpr -> {
+                is NostosBlockExpr, is NostosDoExpr -> {
                     for (child in scope.children) {
                         if (child.textOffset >= refOffset) break
                         if (child is NostosNamedElement) addNamed(child)
+                        if (child is NostosAssignExpr && NostosLocalBindings.isVisibleFrom(child, from)) {
+                            for (name in NostosLocalBindings.namesIn(child)) addRaw(name.text, name, "value")
+                        }
                     }
                 }
                 is NostosForExpr, is NostosTryExpr, is NostosBraceMatchArm -> {
@@ -157,7 +164,7 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
                     scope.param?.let { findInParam(it) }?.let { return it }
                 }
                 // Block expression — look for local functions and bindings before our position
-                is NostosBlockExpr -> {
+                is NostosBlockExpr, is NostosDoExpr -> {
                     findDeclBefore(scope, from)?.let { return it }
                 }
                 // Bindings of a for loop, a catch or a match arm
@@ -198,6 +205,11 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
             if (child.textOffset >= refOffset) break
             if (child is NostosNamedElement && child.name == nameText) return child
             findDestructured(child)?.let { return it }
+            if (child is NostosAssignExpr && NostosLocalBindings.isVisibleFrom(child, ref)) {
+                // An assignment to a name from further out does not declare it again.
+                NostosLocalBindings.namesIn(child).firstOrNull { it.text == nameText }
+                    ?.let { return resolveLocal(it) ?: it }
+            }
         }
         return null
     }

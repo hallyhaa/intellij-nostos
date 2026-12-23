@@ -98,6 +98,37 @@ class NostosModuleResolveTest : BasePlatformTestCase() {
         for (function in functions) assertSize(1, myFixture.findUsages(function))
     }
 
+    // ==================== Local names ====================
+
+    fun testBindingInABlockHidesTheModule() =
+        assertEquals(0, lineOfTarget("main() = { x = 1; <caret>x }\nx = 2"))
+
+    fun testBindingInADoBlockHidesTheModule() =
+        assertEquals(2, lineOfTarget("x = 2\nmain() = do\n  x = 1\n  g(<caret>x)\nend"))
+
+    fun testDestructuredBindingInABlock() =
+        assertEquals(2, lineOfTarget("b = 2\nmain() = {\n  (a, b) = (1, 2)\n  a + <caret>b\n}"))
+
+    fun testValueOfABindingSeesTheModule() =
+        assertEquals(0, lineOfTarget("x = 2\nmain() = {\n  x = <caret>x + 1\n  x\n}"))
+
+    fun testLambdaCanCallItself() =
+        assertEquals(1, lineOfTarget("main() = {\n  loop = n => lo<caret>op(n)\n  loop(1)\n}"))
+
+    fun testAssignmentInAnInnerBlockRefersToTheOuterVariable() =
+        assertEquals(1, lineOfTarget("main() = {\n  var x = 1\n  if true then {\n    x = 2\n    <caret>x\n  } else 0\n}"))
+
+    fun testAssignmentToAnMvarIsNotLocal() =
+        assertEquals(0, lineOfTarget("mvar x: Int = 1\nmain() = {\n  x = 2\n  <caret>x\n}"))
+
+    fun testMemberOfABindingIsNotLookedUpInAModule() =
+        assertUnresolved("main() = {\n  b = 1\n  b.ar<caret>ea()\n}")
+
+    private fun lineOfTarget(text: String): Int {
+        val target = targetsAtCaret(text).single()
+        return myFixture.editor.document.getLineNumber(target.textOffset)
+    }
+
     // ==================== Qualified names ====================
 
     fun testQualifiedCall() {
