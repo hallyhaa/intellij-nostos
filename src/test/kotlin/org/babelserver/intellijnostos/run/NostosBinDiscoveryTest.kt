@@ -67,12 +67,12 @@ class NostosBinDiscoveryTest {
     }
 
     @Test
-    fun mainIsRunAsAFileWhenItsDirectoryDeclaresBins() {
+    fun mainIsRunAsAFileWhenTheManifestAboveDeclaresBins() {
         manifest("[[bin]]\nname = \"server\"\nentry = \"server.main\"\n")
         val main = touch("main.nos")
         assertEquals(main, NostosBinDiscovery.scriptTarget(main))
         val nested = touch("sub/main.nos")
-        assertEquals(nested.parentFile, NostosBinDiscovery.scriptTarget(nested))
+        assertEquals(nested, NostosBinDiscovery.scriptTarget(nested))
     }
 
     @Test
