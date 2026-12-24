@@ -116,6 +116,13 @@ class NostosProjectRootTest {
         assertEquals(tempDir.absolutePath, NostosProjectRoot.lookUp(tempDir.absolutePath, null))
     }
 
+    @Test
+    fun lookUpUsesThePreviousRootWhenTheBasePathIsGone() {
+        val gone = File(tempDir, "gone").absolutePath
+        val renamed = File(tempDir, "renamed").apply { mkdirs() }
+        assertEquals(renamed.absolutePath, NostosProjectRoot.lookUp(gone, renamed.absolutePath))
+    }
+
     private fun createManifestIn(path: String): File =
         File(tempDir, path).apply {
             mkdirs()

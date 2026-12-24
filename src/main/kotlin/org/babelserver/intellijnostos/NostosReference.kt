@@ -21,7 +21,11 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
 
     /** The local declaration of the name, which is the name itself in the `x = 1` that introduces it. */
     private fun findLocal(): PsiElement? =
-        resolveLocal(element) ?: element.takeIf { NostosLocalBindings.isIntroducedAt(it) }
+        if (NostosLocalBindings.isIntroducedAt(element)) assignedDeclaration(element) else resolveLocal(element)
+
+    /** What an assignment to [name] refers to: a variable from further out, or else the name itself. */
+    private fun assignedDeclaration(name: PsiElement): PsiElement =
+        resolveLocal(name)?.takeIf { NostosLocalBindings.changes(name, it) } ?: name
 
     override fun isAlias(): Boolean = !isLocal() && NostosModules.isImportAlias(element, nameText)
 
@@ -82,10 +86,15 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
                 is NostosBlockExpr, is NostosDoExpr -> {
                     for (child in scope.children) {
                         if (child.textOffset >= refOffset) break
-                        if (child is NostosNamedElement) addNamed(child)
-                        if (child is NostosAssignExpr && NostosLocalBindings.isVisibleFrom(child, from)) {
-                            for (name in NostosLocalBindings.namesIn(child)) addRaw(name.text, name, "value")
+                        if (child is NostosNamedElement && child !is NostosBindingDecl) addNamed(child)
+                        if (NostosLocalBindings.isVisibleFrom(child, from)) {
+                            for (name in NostosLocalBindings.namesIn(child)) {
+                                addRaw(NostosLocalBindings.nameOf(name), name, "value")
+                            }
                         }
+                    }
+                    for (function in functionsAfter(scope, from)) {
+                        addRaw(NostosLocalBindings.nameOf(function), function, "function")
                     }
                 }
                 is NostosForExpr, is NostosTryExpr, is NostosBraceMatchArm -> {
@@ -203,20 +212,30 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
         val refOffset = ref.textOffset
         for (child in block.children) {
             if (child.textOffset >= refOffset) break
-            if (child is NostosNamedElement && child.name == nameText) return child
+            if (child is NostosNamedElement && child !is NostosBindingDecl && child.name == nameText) return child
             findDestructured(child)?.let { return it }
-            if (child is NostosAssignExpr && NostosLocalBindings.isVisibleFrom(child, ref)) {
-                // An assignment to a name from further out does not declare it again.
-                NostosLocalBindings.namesIn(child).firstOrNull { it.text == nameText }
-                    ?.let { return resolveLocal(it) ?: it }
+            if (NostosLocalBindings.isVisibleFrom(child, ref)) {
+                NostosLocalBindings.namesIn(child, nameText).firstOrNull()?.let { return assignedDeclaration(it) }
             }
         }
-        return null
+        return functionsAfter(block, ref, nameText).firstOrNull()
+    }
+
+    /**
+     * The functions, or only those called [name], that are bound after [ref] in
+     * [block]. They can be called at [ref] if that is in another function there.
+     */
+    private fun functionsAfter(block: PsiElement, ref: PsiElement, name: String? = null): Sequence<PsiElement> {
+        val statements = block.children
+        if (statements.none { NostosLocalBindings.isInFunction(it, ref) }) return emptySequence()
+        return statements.asSequence()
+            .filter { it.textOffset > ref.textOffset }
+            .flatMap { NostosLocalBindings.functionNamesIn(it, name) }
     }
 
     /** A variable in the pattern of a declaration such as `var (a, b) = pair`. */
     private fun findDestructured(decl: PsiElement): PsiElement? =
-        if (decl is NostosVarDecl || decl is NostosBindingDecl) {
+        if (decl is NostosVarDecl) {
             findInPattern(PsiTreeUtil.getChildOfType(decl, NostosPattern::class.java))
         } else {
             null

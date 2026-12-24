@@ -438,6 +438,13 @@ class NostosLspServerManager(private val project: Project) : Disposable {
         appConnection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) {
                 if (!isRunning) return
+                // The server only learns the path of the workspace root when it starts
+                val root = lastLspRoot?.trimEnd('/')
+                val newRoot = root?.let { relocatedRoot(it, events) }
+                if (newRoot != root) {
+                    restartInBackground(newRoot)
+                    return
+                }
                 val relocated = closeRelocatedFiles()
                 val fileEvents = (relocated + events.flatMap { pathChanges(it, ::isUnderWorkspaceRoot) })
                     .distinct()
@@ -465,15 +472,14 @@ class NostosLspServerManager(private val project: Project) : Disposable {
 
     /**
      * Builds the LSP [FileEvent] for a change to [path], or null when it is
-     * irrelevant (not a .nos file, outside this project's workspace root, or a
-     * file already tracked as open and therefore handled by didChange).
+     * irrelevant (outside this project's workspace root, or a file already
+     * tracked as open and therefore handled by didChange).
      *
      * The VFS_CHANGES listener is application-wide, so without the root check a
      * project's server would be told about .nos changes in every other open
      * project too.
      */
     private fun watchedFileEvent(path: String, type: FileChangeType): FileEvent? {
-        if (!path.endsWith(".nos")) return null
         if (!isUnderWorkspaceRoot(path)) return null
         if (openFiles.containsPath(path)) return null
         return FileEvent(NostosLspUri.of(path), type)
@@ -678,10 +684,10 @@ class NostosLspServerManager(private val project: Project) : Disposable {
         launch(attempt, notifyIfMissing = true, lspRoot = newRoot ?: lookUpLspRoot())
     }
 
-    /** Restarts the server from any thread, with a progress indicator. */
-    internal fun restartInBackground() {
+    /** Restarts the server from any thread, with a progress indicator. See [restart] for [newRoot]. */
+    internal fun restartInBackground(newRoot: String? = null) {
         object : Task.Backgroundable(project, "Restarting Nostos language server", false) {
-            override fun run(indicator: ProgressIndicator) = restart()
+            override fun run(indicator: ProgressIndicator) = restart(newRoot)
         }.queue()
     }
 
@@ -831,17 +837,45 @@ class NostosLspServerManager(private val project: Project) : Disposable {
             return Version.parseVersion(numPart)
         }
 
+        /** The path of [root] after [events], where it or a directory above it can have been renamed or moved. */
+        internal fun relocatedRoot(root: String, events: List<VFileEvent>): String =
+            events.fold(root) { path, event ->
+                val (oldPath, newPath) = when {
+                    event is VFileMoveEvent -> event.oldPath to event.newPath
+                    event is VFilePropertyChangeEvent && event.isRename -> event.oldPath to event.newPath
+                    else -> return@fold path
+                }
+                if (path == oldPath || path.startsWith("$oldPath/")) newPath + path.removePrefix(oldPath) else path
+            }
+
         /**
-         * The file changes a VFS event amounts to, as paths. A rename or move is
-         * a deletion and a creation, of every `.nos` file below it if it is a
-         * directory. Directories that are not [isRelevant] before or after the
-         * change are not searched.
+         * The changes to `.nos` files that a VFS event amounts to, as paths. A
+         * rename or move is a deletion and a creation. A directory stands for
+         * every file below it, except that a deleted one is given itself, since
+         * its files are gone. Directories that are not [isRelevant] before or
+         * after the change are not searched.
          */
         internal fun pathChanges(
             event: VFileEvent,
             isRelevant: (String) -> Boolean = { true },
+        ): List<Pair<String, FileChangeType>> {
+            val file = event.file
+            if (event is VFileDeleteEvent && file?.isDirectory == true) {
+                return listOf(event.path to FileChangeType.Deleted)
+            }
+            return changedPaths(event, isRelevant).filter { (path, _) -> path.endsWith(".nos") }
+        }
+
+        private fun changedPaths(
+            event: VFileEvent,
+            isRelevant: (String) -> Boolean,
         ): List<Pair<String, FileChangeType>> = when (event) {
-            is VFileCreateEvent, is VFileCopyEvent -> listOf(event.path to FileChangeType.Created)
+            is VFileCreateEvent, is VFileCopyEvent -> {
+                val created = if (event is VFileCopyEvent) event.findCreatedFile() else event.file
+                if (created?.isDirectory != true) listOf(event.path to FileChangeType.Created)
+                else if (isRelevant(event.path)) nosFilesBelow(created).map { it.path to FileChangeType.Created }
+                else emptyList()
+            }
             is VFileDeleteEvent -> listOf(event.path to FileChangeType.Deleted)
             is VFileContentChangeEvent -> listOf(event.path to FileChangeType.Changed)
             is VFileMoveEvent -> relocation(event.file, event.oldPath, event.newPath, isRelevant)

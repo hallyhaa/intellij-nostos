@@ -64,13 +64,14 @@ object NostosBinDiscovery {
      * What to pass to nostos in order to run [script] itself. A main.nos is run
      * through its directory, so that its sibling modules are found. When the
      * nearest manifest at or above that directory declares `[[bin]]` entries,
-     * however, nostos picks the program from those, and the file has to be
-     * passed directly.
+     * however, nostos picks the program from those. Unless that is `main.main`,
+     * which is looked up in the directory, the file has to be passed directly.
      */
     fun scriptTarget(script: File): File {
         val dir = script.parentFile
         if (script.name != "main.nos" || dir == null) return script
-        return if (binsFor(script).isNotEmpty()) script else dir
+        val bins = binsFor(script)
+        return if (bins.isEmpty() || bins.find { it.isDefault }?.entry == "main.main") dir else script
     }
 
     /** The Nostos module name of [file], derived from its path under the project root. */

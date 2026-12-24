@@ -5,6 +5,7 @@ import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.events.VFileCreateEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.eclipse.lsp4j.FileChangeType
@@ -81,15 +82,48 @@ class NostosOpenFilesTest : BasePlatformTestCase() {
         )
     }
 
+    fun testDeletedDirectoryIsReportedItself() {
+        val directory = open("old/a.nos").parent
+        val path = directory.path
+        assertEquals(listOf(path to FileChangeType.Deleted), changesDuring { directory.delete(this) })
+    }
+
+    fun testCreatedDirectoryIsReportedAsItsNosFiles() {
+        val file = open("new/a.nos")
+        myFixture.addFileToProject("new/notes.txt", "")
+        val directory = file.parent
+        val event = VFileCreateEvent(this, directory.parent, directory.name, true, null, null, null)
+        assertEquals(listOf(file.path to FileChangeType.Created), NostosLspServerManager.pathChanges(event))
+        assertEmpty(NostosLspServerManager.pathChanges(event) { false })
+    }
+
+    fun testRootFollowsARenameOfItselfOrADirectoryAboveIt() {
+        val root = open("above/app/src/a.nos").parent.parent
+        myFixture.addFileToProject("above/app2/b.nos", "")
+        fun assertRootIsFollowed(action: () -> Unit) {
+            val oldRoot = root.path
+            val events = eventsDuring(action)
+            assertEquals(root.path, NostosLspServerManager.relocatedRoot(oldRoot, events))
+        }
+        assertRootIsFollowed { root.findChild("src")!!.rename(this, "source") }
+        assertRootIsFollowed { root.parent.findChild("app2")!!.rename(this, "app3") }
+        assertRootIsFollowed { root.rename(this, "program") }
+        assertRootIsFollowed { root.parent.rename(this, "new") }
+    }
+
     private fun changesDuring(action: () -> Unit): List<Pair<String, FileChangeType>> {
-        val changes = mutableListOf<Pair<String, FileChangeType>>()
+        return eventsDuring(action).flatMap { NostosLspServerManager.pathChanges(it) }
+    }
+
+    private fun eventsDuring(action: () -> Unit): List<VFileEvent> {
+        val received = mutableListOf<VFileEvent>()
         ApplicationManager.getApplication().messageBus.connect(testRootDisposable)
             .subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
                 override fun after(events: List<VFileEvent>) {
-                    events.flatMapTo(changes) { NostosLspServerManager.pathChanges(it) }
+                    received += events
                 }
             })
         write(action)
-        return changes
+        return received
     }
 }

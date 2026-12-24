@@ -47,14 +47,22 @@ internal object NostosModules {
      * The declarations or modules that the unqualified [name] refers to at
      * [from], leaving out local variables and parameters. There can be more than
      * one, because functions with the same name are overloads if their parameter
-     * types differ or they are imported from different modules.
+     * types differ or they are imported from different modules. An imported
+     * function is hidden by one in the file only if that has the same parameter
+     * types, but by any in a `module` block.
      */
     fun resolveName(from: PsiElement, name: String, typesOnly: Boolean = false): List<PsiElement> {
         val scopes = enclosingModules(from)
-        scopes.firstNotNullOfOrNull { findMembers(it, name, typesOnly).ifEmpty { null } }?.let { return it }
-        return scopes.firstNotNullOfOrNull { scope ->
+        val own = scopes.firstNotNullOfOrNull { findMembers(it, name, typesOnly).ifEmpty { null } }.orEmpty()
+        if (own.any { it !is NostosFnDecl || it.parent !is PsiFile }) return own
+        val imported = scopes.firstNotNullOfOrNull { scope ->
             importsIn(scope).flatMap { resolveImport(scope, it, name, typesOnly) }.distinct().ifEmpty { null }
         }.orEmpty()
+        if (own.isEmpty()) return imported
+        val ownFunctions = own.filterIsInstance<NostosFnDecl>()
+        return own + imported.filter { function ->
+            function is NostosFnDecl && ownFunctions.none { NostosOverloads.group(listOf(it, function)).size == 1 }
+        }
     }
 
     /**

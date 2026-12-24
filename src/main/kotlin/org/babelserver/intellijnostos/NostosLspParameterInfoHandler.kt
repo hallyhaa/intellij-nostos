@@ -7,6 +7,7 @@ import com.intellij.lang.parameterInfo.UpdateParameterInfoContext
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.util.ProgressIndicatorUtils
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.TokenType
@@ -253,8 +254,10 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
             position = Position(line, character)
         }
         return try {
-            server.textDocumentService.signatureHelp(params)
-                .get(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            // Typing cancels the wait
+            ProgressIndicatorUtils.awaitWithCheckCanceled(
+                server.textDocumentService.signatureHelp(params).orTimeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            )
         } catch (e: ProcessCanceledException) {
             throw e
         } catch (e: Exception) {

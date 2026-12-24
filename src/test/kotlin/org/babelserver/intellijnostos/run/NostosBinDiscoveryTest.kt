@@ -76,6 +76,14 @@ class NostosBinDiscoveryTest {
     }
 
     @Test
+    fun mainIsRunThroughItsDirectoryWhenTheDefaultBinIsMain() {
+        manifest("[[bin]]\nname = \"app\"\nentry = \"main.main\"\ndefault = true\n")
+        assertEquals(projectDir, NostosBinDiscovery.scriptTarget(touch("main.nos")))
+        val nested = touch("tools/main.nos")
+        assertEquals(nested.parentFile, NostosBinDiscovery.scriptTarget(nested))
+    }
+
+    @Test
     fun derivesModuleNameFromPathUnderTheProjectRoot() {
         manifest("[project]\n")
         assertEquals("server", NostosBinDiscovery.moduleOf(touch("server.nos")))

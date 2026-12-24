@@ -1,11 +1,13 @@
 package org.babelserver.intellijnostos
 
+import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiPolyVariantReference
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.babelserver.intellijnostos.lsp.canReferTo
+import org.babelserver.intellijnostos.psi.NostosBindingDecl
 import org.babelserver.intellijnostos.psi.NostosFnDecl
 import org.babelserver.intellijnostos.psi.NostosModuleDecl
 import org.babelserver.intellijnostos.psi.NostosNamedElement
@@ -59,6 +61,16 @@ class NostosModuleResolveTest : BasePlatformTestCase() {
 
     fun testOwnDeclarationWinsOverImport() {
         val target = targetsAtCaret("use b.*\narea(x: Int) = 0\nr = ar<caret>ea(2)").single()
+        assertEquals(myFixture.file, target.containingFile)
+    }
+
+    fun testImportedOverloadIsNotHiddenByTheOwnModule() {
+        val targets = targetsAtCaret("use b.*\narea(s: String) = 0\nr = ar<caret>ea(2)")
+        assertEquals(setOf(myFixture.file, b), targets.map { it.containingFile }.toSet())
+    }
+
+    fun testFunctionInAModuleBlockHidesAnyImport() {
+        val target = targetsAtCaret("use b.{area}\nmodule M\n  area(s: String) = 0\n  r() = ar<caret>ea(2)\nend").single()
         assertEquals(myFixture.file, target.containingFile)
     }
 
@@ -123,6 +135,79 @@ class NostosModuleResolveTest : BasePlatformTestCase() {
 
     fun testMemberOfABindingIsNotLookedUpInAModule() =
         assertUnresolved("main() = {\n  b = 1\n  b.ar<caret>ea()\n}")
+
+    fun testValueOfABindingInADoBlockSeesTheModule() =
+        assertEquals(0, lineOfTarget("const k = 2\nmain() = do\n  k = <caret>k + 1\n  k\nend"))
+
+    fun testAssignmentInADoBlockRefersToTheOuterVariable() =
+        assertEquals(1, lineOfTarget("main() = {\n  var n = 0\n  while n < 3 do\n    n = n + 1\n    g(<caret>n)\n  end\n}"))
+
+    fun testAssignmentToAnMvarInADoBlockIsNotLocal() =
+        assertEquals(0, lineOfTarget("mvar x: Int = 1\nmain() = do\n  x = 2\n  g(<caret>x)\nend"))
+
+    fun testTypedAssignmentToAnMvarIsNotLocal() =
+        assertEquals(0, lineOfTarget("mvar x: Int = 1\nmain() = {\n  x: Int = 2\n  <caret>x\n}"))
+
+    fun testTypedBindingInABlockHidesTheModule() =
+        assertEquals(2, lineOfTarget("x = 1\nmain() = {\n  x: Int = 2\n  <caret>x\n}"))
+
+    fun testDestructuringDoesNotAssignToAnMvar() =
+        assertEquals(2, lineOfTarget("mvar x: Int = 1\nmain() = {\n  (x, y) = (5, 6)\n  <caret>x\n}"))
+
+    fun testAssignmentInAFunctionIsLocalUnlessTheOuterNameIsAVariable() {
+        for (function in listOf("f = () =>", "f() =")) {
+            val text = "main() = {\n  KEYWORD\n  $function {\n    x = 2\n    <caret>x\n  }\n  f()\n}"
+            assertEquals(3, lineOfTarget(text.replace("KEYWORD", "x = 1")))
+            assertEquals(1, lineOfTarget(text.replace("KEYWORD", "var x = 1")))
+        }
+    }
+
+    fun testLambdaInsideTheValueOfABindingSeesTheModule() =
+        assertEquals(0, lineOfTarget("const k = 2\nmain() = {\n  k = [1].map(n => n + <caret>k)\n  k\n}"))
+
+    fun testLambdasCanCallEachOther() =
+        assertEquals(3, lineOfTarget("odd(n) = 0\nmain() = {\n  even = n => o<caret>dd(n - 1)\n  odd = n => even(n - 1)\n  even(1)\n}"))
+
+    fun testParenthesisedLambdaCanCallItself() =
+        assertEquals(2, lineOfTarget("f(n) = 0\nmain() = {\n  f = (n => <caret>f(n - 1))\n  f(1)\n}"))
+
+    fun testLocalFunctionsCanCallLaterOnes() =
+        assertEquals(3, lineOfTarget("g() = 0\nmain() = {\n  f() = <caret>g()\n  g() = 1\n  f()\n}"))
+
+    fun testTypedDestructuringBindsEveryName() {
+        val text = "mvar a: Int = 1\nb = 1\nmain() = {\n  (a, b): (Int, Int) = p\n  "
+        assertEquals(3, lineOfTarget("$text<caret>a\n}"))
+        assertEquals(3, lineOfTarget("$text<caret>b\n}"))
+    }
+
+    fun testDestructuringInADoBlock() {
+        for (pattern in listOf("(x, y)", "{x, y}", "%{\"a\": y}", "[x | y]")) {
+            assertEquals(pattern, 2, lineOfTarget("y = 1\nmain() = do\n  $pattern = p\n  g(<caret>y)\nend"))
+        }
+    }
+
+    fun testDestructuringInALambdaDoesNotAssignToTheOuterVariable() =
+        assertEquals(3, lineOfTarget("main() = {\n  var x = 1\n  f = () => {\n    (x, z) = (3, 4)\n    <caret>x\n  }\n  f()\n}"))
+
+    fun testCompletionFollowsTheScopeRules() {
+        fun namesAt(text: String): List<String> {
+            myFixture.configureByText("main.nos", text)
+            val reference = myFixture.file.findReferenceAt(myFixture.caretOffset - 1)!!
+            return reference.variants.filterIsInstance<LookupElement>().map { it.lookupString }
+        }
+        assertContainsElements(namesAt("main() = {\n  even = n => od<caret>\n  odd = n => 1\n  g() = 2\n}"), "even", "odd", "g")
+        assertContainsElements(namesAt("main() = {\n  (one, two): (Int, Int) = p\n  tw<caret>\n}"), "one", "two")
+        assertDoesntContain(namesAt("main() = {\n  own = ow<caret>\n  later = n => 1\n}"), "own", "later")
+    }
+
+    fun testFindUsagesOfABindingInADoBlock() {
+        val file = myFixture.addFileToProject("do.nos", "main() = do\n  x = 1\n  g(x) + x\nend\n")
+        val binding = PsiTreeUtil.findChildOfType(file, NostosBindingDecl::class.java)!!
+        assertSize(2, myFixture.findUsages(binding))
+    }
+
+    fun testNamedFieldsAreBound() =
+        assertEquals(2, lineOfTarget("q = 1\nmain() = {\n  P(a: q, b: r) = p\n  <caret>q + r\n}"))
 
     private fun lineOfTarget(text: String): Int {
         val target = targetsAtCaret(text).single()
