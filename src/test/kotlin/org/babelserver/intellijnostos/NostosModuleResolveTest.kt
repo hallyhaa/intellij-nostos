@@ -162,6 +162,17 @@ class NostosModuleResolveTest : BasePlatformTestCase() {
         }
     }
 
+    fun testVarHidesAnEarlierBindingInTheSameBlock() {
+        for (first in listOf("x = 1", "var x = 1", "(x, y) = p")) {
+            for (second in listOf("var x = 2", "var (x, z) = q")) {
+                assertEquals("$first, $second", 2, lineOfTarget("main() = {\n  $first\n  $second\n  <caret>x\n}"))
+                assertEquals("$first, $second", 2, lineOfTarget("main() = {\n  $first\n  $second\n  x = 3\n  <caret>x\n}"))
+            }
+        }
+        assertEquals(1, lineOfTarget("main() = {\n  x = 1\n  f = () => <caret>x\n  var x = 2\n  f()\n}"))
+        assertEquals(1, lineOfTarget("main() = {\n  x = 1\n  var x = <caret>x + 1\n  x\n}"))
+    }
+
     fun testLambdaInsideTheValueOfABindingSeesTheModule() =
         assertEquals(0, lineOfTarget("const k = 2\nmain() = {\n  k = [1].map(n => n + <caret>k)\n  k\n}"))
 

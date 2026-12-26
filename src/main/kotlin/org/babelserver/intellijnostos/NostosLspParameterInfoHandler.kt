@@ -160,14 +160,19 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
      * strings and comments do not count. Each comma belongs to the innermost
      * open bracket, and only those that belong to the call itself separate its
      * arguments.
+     *
+     * A string that is not ended would take in the code after it. When [text] has
+     * one, strings are therefore taken to end with the line.
      */
     internal fun openCalls(text: CharSequence, caret: Int): List<OpenCall> {
         if (caret <= 0) return emptyList()
         val open = ArrayList<OpenBracket>()
         // The last token on the same line, apart from spaces and comments.
         var previous: IElementType? = null
+        val end = caret.coerceAtMost(text.length)
+        val stringsEndWithLine by lazy(LazyThreadSafetyMode.NONE) { hasUnendedString(text) }
         val lexer = NostosLexerAdapter()
-        lexer.start(text, 0, caret.coerceAtMost(text.length), 0)
+        lexer.start(text, 0, end, 0)
         while (true) {
             val type = lexer.tokenType ?: break
             when (type) {
@@ -176,6 +181,17 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
                     if (space.any { it == '\n' || it == '\r' }) previous = null
                 }
                 NostosTypes.COMMENT, NostosTypes.BLOCK_COMMENT -> {}
+                NostosTypes.STRING -> {
+                    val lineBreak = text.indexOf('\n', lexer.tokenStart)
+                    if (lineBreak in lexer.tokenStart until lexer.tokenEnd && stringsEndWithLine) {
+                        // The interpolations in the string end with it.
+                        val interpolation = open.indexOfFirst { it.type == NostosTypes.INTERPOLATION_START }
+                        if (interpolation >= 0) open.subList(interpolation, open.size).clear()
+                        lexer.start(text, lineBreak, end, 0)
+                        continue
+                    }
+                    previous = type
+                }
                 else -> {
                     if (type in OPENING_BRACKETS) {
                         open.add(OpenBracket(type, lexer.tokenStart, type == NostosTypes.LPAREN && previous in CALLEE_ENDS))
@@ -190,6 +206,19 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
             lexer.advance()
         }
         return open.filter { it.isCall }.map { OpenCall(it.offset, calleeName(text, it.offset), it.commas) }
+    }
+
+    /** Whether [text] ends inside a string. */
+    private fun hasUnendedString(text: CharSequence): Boolean {
+        val lexer = NostosLexerAdapter()
+        // The added name is only part of a string if the text ends inside one.
+        lexer.start("$text\nx")
+        var last: IElementType? = null
+        while (lexer.tokenType != null) {
+            last = lexer.tokenType
+            lexer.advance()
+        }
+        return last == NostosTypes.STRING
     }
 
     private fun calleeName(text: CharSequence, parenthesis: Int): String =
@@ -243,7 +272,8 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
     }
 
     private fun fetchSignatureHelp(file: PsiFile, editor: Editor, offset: Int): SignatureHelp? {
-        val server = NostosLspServerManager.getInstance(file.project).activeServer ?: return null
+        val manager = NostosLspServerManager.getInstance(file.project)
+        val server = manager.activeServer ?: return null
         val virtualFile = file.virtualFile ?: return null
         val document = editor.document
         if (offset < 0 || offset > document.textLength) return null
@@ -253,6 +283,7 @@ class NostosLspParameterInfoHandler : ParameterInfoHandler<PsiElement, Signature
             textDocument = TextDocumentIdentifier(NostosLspUri.of(virtualFile))
             position = Position(line, character)
         }
+        manager.flushPendingChanges()
         return try {
             // Typing cancels the wait
             ProgressIndicatorUtils.awaitWithCheckCanceled(

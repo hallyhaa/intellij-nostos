@@ -21,12 +21,12 @@
             instead of GitHub issues</li>
         <li>The language server is restarted automatically after a crash, and can be
             restarted manually with Tools | Nostos | Restart Language Server</li>
+        <li>Local variables that are never used are greyed out</li>
     </ul>
     <p><i>Fixes</i></p>
     <ul>
         <li>Fix for Go to Symbol (Ctrl+Alt+Shift+N) returning no results</li>
         <li>Removed use of deprecated methods in the API</li>
-        <li>Fix for automatic module cache persisting after live commits</li>
         <li>Various other bug fixes</li>
     </ul>
     <b>0.2.3</b>
@@ -98,6 +98,10 @@
         <lang.braceMatcher
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosBraceMatcher"/>
+        <typedHandler
+            implementation="org.babelserver.intellijnostos.NostosBraceTypedHandler"/>
+        <backspaceHandlerDelegate
+            implementation="org.babelserver.intellijnostos.NostosBraceBackspaceHandler"/>
         <lang.foldingBuilder
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosFoldingBuilder"/>
@@ -150,6 +154,15 @@
         <externalAnnotator
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosSemanticHighlighter"/>
+        <localInspection
+            language="Nostos"
+            shortName="NostosUnusedVariable"
+            implementationClass="org.babelserver.intellijnostos.NostosUnusedVariableInspection"
+            bundle="messages.NostosBundle"
+            key="inspection.unused.variable.name"
+            groupKey="inspection.group.name"
+            enabledByDefault="true"
+            level="WARNING"/>
         <highlightUsagesHandlerFactory
             implementation="org.babelserver.intellijnostos.lsp.NostosHighlightUsagesHandlerFactory"/>
         <gotoDeclarationHandler

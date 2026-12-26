@@ -129,6 +129,27 @@ class NostosManifestTest {
     }
 
     @Test
+    fun parsesAnInlineArrayOfBins() {
+        val expected = listOf(
+            NostosBin("server", "server.main", isDefault = true),
+            NostosBin("a, }b", "cli.main", isDefault = false),
+        )
+        val server = "{ name = \"server\", entry = \"server.main\", default = true }"
+        val cli = "{entry='cli.main',name='a, }b'}"
+        assertEquals(expected, NostosManifest.parseBins("bin = [$server, $cli] # both\n[project]\nname = \"demo\""))
+        assertEquals(expected, NostosManifest.parseBins("bin = [\n  $server, # ]\n  $cli,\n]\n[project]\nname = \"demo\""))
+    }
+
+    @Test
+    fun ignoresABinKeyInAnotherTableAndMalformedArrays() {
+        val array = "bin = [{ name = \"server\" }]"
+        assertTrue(NostosManifest.parseBins("[project]\n$array").isEmpty())
+        for (value in listOf("", "[]", "[", "[{", "\"server\"", "[1, 2]")) {
+            assertTrue(NostosManifest.parseBins("bin = $value").isEmpty(), value)
+        }
+    }
+
+    @Test
     fun toleratesWhitespaceInTableHeaders() {
         val toml = """
             [[ bin ]]

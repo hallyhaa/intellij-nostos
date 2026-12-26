@@ -11,6 +11,3 @@ internal fun showServerMessage(project: Project, message: String, type: Notifica
         .createNotification(message, type)
         .notify(project)
 }
-
-/** True for the text nostos-lsp reports when "nostos.buildCache" has succeeded. */
-internal fun isBuiltCacheMessage(message: String): Boolean = message.startsWith("Built cache:")

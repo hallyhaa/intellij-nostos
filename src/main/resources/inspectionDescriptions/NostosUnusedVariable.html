@@ -1,0 +1,15 @@
+<html>
+<body>
+Reports local variables whose value is never read.
+<p>A variable that is only assigned to is also reported. Parameters, and names
+that start with <code>_</code>, are not.</p>
+<p><b>Example:</b></p>
+<pre><code>
+main() = {
+    unused = 1
+    used = 2
+    println(used)
+}
+</code></pre>
+</body>
+</html>

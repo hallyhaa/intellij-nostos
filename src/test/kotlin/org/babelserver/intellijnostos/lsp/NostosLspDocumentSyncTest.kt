@@ -1,6 +1,8 @@
 package org.babelserver.intellijnostos.lsp
 
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.Disposer
@@ -8,6 +10,8 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
+import com.intellij.testFramework.utils.parameterInfo.MockCreateParameterInfoContext
+import org.babelserver.intellijnostos.NostosLspParameterInfoHandler
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.launch.LSPLauncher
@@ -122,6 +126,18 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
         assertReceived("change a.nos: one.", "completion a.nos")
     }
 
+    fun testUnsentEditIsSentBeforeParameterInfoIsRequested() {
+        project.replaceService(NostosLspServerManager::class.java, manager, testRootDisposable)
+        val file = startWithOpenFile("a.nos")
+        edit(file, "f(")
+        val context = MockCreateParameterInfoContext(myFixture.editor, myFixture.file)
+        myFixture.editor.caretModel.moveToOffset(2)
+        ApplicationManager.getApplication().executeOnPooledThread {
+            runReadActionBlocking { NostosLspParameterInfoHandler().findElementForParameterInfo(context) }
+        }
+        assertReceived("change a.nos: f(", "signatureHelp a.nos")
+    }
+
     /** Opens a file containing "one" at [path] and starts the server, which is then told about it. */
     private fun startWithOpenFile(path: String): VirtualFile {
         val file = myFixture.addFileToProject(path, "one").virtualFile
@@ -179,6 +195,11 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
             return CompletableFuture.completedFuture(
                 Either.forLeft(listOf(CompletionItem("first"), CompletionItem("second")))
             )
+        }
+
+        override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp> {
+            received += "signatureHelp ${relative(params.textDocument.uri)}"
+            return CompletableFuture.completedFuture(SignatureHelp(emptyList(), 0, 0))
         }
 
         override fun didClose(params: DidCloseTextDocumentParams) {

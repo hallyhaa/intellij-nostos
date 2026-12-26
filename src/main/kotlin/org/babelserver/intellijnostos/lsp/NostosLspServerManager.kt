@@ -86,7 +86,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
 
     /**
      * Guards [state], [session], [generation], [pendingRestart],
-     * [restartPolicy] and writes to [lastLspRoot]. Held only for short state
+     * [restartPolicy] and writes to [root]. Held only for short state
      * transitions, never while waiting for the server, so that the EDT can
      * take it.
      */
@@ -131,12 +131,21 @@ class NostosLspServerManager(private val project: Project) : Disposable {
      */
     private val pendingFullText = ConcurrentHashMap<VirtualFile, Document>()
     private val pendingIncremental = ConcurrentHashMap<VirtualFile, List<TextDocumentContentChangeEvent>>()
+
+    /**
+     * Held while recorded edits are sent and while a file is opened, so that the
+     * server gets the notifications about a document in order.
+     */
+    private val sendLock = Any()
     private val changeDebounceLazy = lazy { Alarm(Alarm.ThreadToUse.SWING_THREAD, this) }
     private val changeDebounce by changeDebounceLazy
 
     /** Workspace root last handed to nostos-lsp, reused when restarting after a crash. */
     @Volatile
-    private var lastLspRoot: String? = null
+    private var root: NostosFollowedDirectory? = null
+
+    /** The path of [root] as the server was told it. */
+    private val lastLspRoot: String? get() = root?.path
 
     var diagnosticsListener: ((PublishDiagnosticsParams) -> Unit)? = null
         set(value) {
@@ -191,7 +200,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
                     abandonStart(attempt)
                     return@executeNonCancelableSection
                 }
-                val rootDir = lspRoot ?: lastLspRoot ?: lookUpLspRoot()
+                val rootDir = lspRoot ?: root?.currentPath?.takeIf { File(it).isDirectory } ?: lookUpLspRoot()
                 if (!claimRoot(attempt, rootDir)) return@executeNonCancelableSection
                 log.info("Starting nostos-lsp: $lspPath (root: $rootDir)")
                 process = ProcessBuilder(lspPath)
@@ -218,12 +227,15 @@ class NostosLspServerManager(private val project: Project) : Disposable {
      * Records [rootDir] as the workspace root, unless [attempt] was superseded
      * meanwhile. A superseded start must not overwrite the root of a newer one.
      */
-    private fun claimRoot(attempt: Int, rootDir: String?): Boolean = synchronized(lock) {
-        (generation == attempt).also { if (it) lastLspRoot = rootDir }
+    private fun claimRoot(attempt: Int, rootDir: String?): Boolean {
+        val directory = rootDir?.let { NostosFollowedDirectory(it) }
+        return synchronized(lock) {
+            (generation == attempt).also { if (it) root = directory }
+        }
     }
 
     /** Finds the workspace root from the manifests currently on disk. */
-    private fun lookUpLspRoot(): String? = NostosProjectRoot.lookUp(project.basePath, lastLspRoot)
+    private fun lookUpLspRoot(): String? = NostosProjectRoot.lookUp(project.basePath, root?.currentPath)
 
     /** Locates nostos-lsp, or returns null (after notifying the user if asked to) when it cannot be used. */
     private fun findUsableLsp(notifyIfMissing: Boolean): String? {
@@ -332,6 +344,11 @@ class NostosLspServerManager(private val project: Project) : Disposable {
             { recoverFromCrash(attempt, "nostos-lsp exited unexpectedly with code ${it.exitValue()}") },
             AppExecutorUtil.getAppExecutorService(),
         )
+        // The listeners were not there to notice a rename during the start.
+        root?.newPath?.let {
+            restartInBackground(it)
+            return
+        }
         notifyOpenFiles()
     }
 
@@ -506,19 +523,23 @@ class NostosLspServerManager(private val project: Project) : Disposable {
         // the text and marking the file open. Edits recorded before this point
         // are already part of the text and must not be sent again.
         ApplicationManager.getApplication().runReadAction {
-            // Without a document the file must stay out of openFiles, or a later
-            // didChange/didClose would be sent for a document the server never
-            // received a didOpen for.
-            val text = FileDocumentManager.getInstance().getDocument(file)?.text
-            if (text != null && openFiles.add(file)) {
-                val uri = file.toUri()
-                pendingFullText.remove(file)
-                pendingIncremental.remove(file)
-                documentVersions[uri] = 1
-                server?.textDocumentService?.didOpen(DidOpenTextDocumentParams(
-                    TextDocumentItem(uri, "nostos", 1, text)
-                ))
-            }
+            synchronized(sendLock) { openInServer(file) }
+        }
+    }
+
+    private fun openInServer(file: VirtualFile) {
+        // Without a document the file must stay out of openFiles, or a later
+        // didChange/didClose would be sent for a document the server never
+        // received a didOpen for.
+        val text = FileDocumentManager.getInstance().getDocument(file)?.text
+        if (text != null && openFiles.add(file)) {
+            val uri = file.toUri()
+            pendingFullText.remove(file)
+            pendingIncremental.remove(file)
+            documentVersions[uri] = 1
+            server?.textDocumentService?.didOpen(DidOpenTextDocumentParams(
+                TextDocumentItem(uri, "nostos", 1, text)
+            ))
         }
     }
 
@@ -536,10 +557,9 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     /**
      * Sends every document edited since the last flush, as one didChange each.
      * Call it before a request whose answer depends on the latest edits. Must
-     * run on the EDT, where edits are recorded, so that none is lost or sent
-     * out of order.
+     * run on the EDT or in a read action, so that no edit is made meanwhile.
      */
-    internal fun flushPendingChanges() {
+    internal fun flushPendingChanges() = synchronized(sendLock) {
         if (pendingIncremental.isNotEmpty()) {
             val snapshot = HashMap(pendingIncremental)
             pendingIncremental.clear()
@@ -569,23 +589,14 @@ class NostosLspServerManager(private val project: Project) : Disposable {
     fun commitToLive(file: VirtualFile) {
         if (!isRunning) return
         flushPendingChanges()
-        executeCommand("nostos.commit", listOf(file.toUri()))?.thenRun(::persistCacheAfterCommit)
+        executeCommand("nostos.commit", listOf(file.toUri()))
     }
 
     /** Commits every open document to the running live system ("nostos.commitAll"). */
     fun commitAllToLive() {
         if (!isRunning) return
         flushPendingChanges()
-        executeCommand("nostos.commitAll", emptyList())?.thenRun(::persistCacheAfterCommit)
-    }
-
-    // TODO: Remove this once nostos-lsp persists the module cache itself after
-    //  a successful commit. Today the server only persists on shutdown and on
-    //  an explicit nostos.buildCache, so a crash loses everything committed
-    //  since startup. The persist is incremental (dirty modules only), so this
-    //  is cheap.
-    private fun persistCacheAfterCommit() {
-        executeCommand("nostos.buildCache", emptyList())
+        executeCommand("nostos.commitAll", emptyList())
     }
 
     /**
@@ -667,6 +678,7 @@ class NostosLspServerManager(private val project: Project) : Disposable {
      */
     internal fun restart(newRoot: String? = null) {
         log.info("Restarting nostos-lsp${newRoot?.let { " (root: $it)" } ?: ""}")
+        val newDirectory = newRoot?.let { NostosFollowedDirectory(it) }
         val old: Session?
         val attempt: Int
         // Stop and start in one transition, so that a concurrent startIfNeeded
@@ -681,13 +693,14 @@ class NostosLspServerManager(private val project: Project) : Disposable {
             close(it, graceful = true)
             clearServerResults(it)
         }
-        launch(attempt, notifyIfMissing = true, lspRoot = newRoot ?: lookUpLspRoot())
+        launch(attempt, notifyIfMissing = true, lspRoot = newDirectory?.currentPath ?: lookUpLspRoot())
     }
 
     /** Restarts the server from any thread, with a progress indicator. See [restart] for [newRoot]. */
     internal fun restartInBackground(newRoot: String? = null) {
+        val newDirectory = newRoot?.let { NostosFollowedDirectory(it) }
         object : Task.Backgroundable(project, "Restarting Nostos language server", false) {
-            override fun run(indicator: ProgressIndicator) = restart(newRoot)
+            override fun run(indicator: ProgressIndicator) = restart(newDirectory?.currentPath)
         }.queue()
     }
 

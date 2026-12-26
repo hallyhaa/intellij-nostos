@@ -1,5 +1,6 @@
 package org.babelserver.intellijnostos
 
+import com.intellij.codeInsight.CodeInsightSettings
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 
 class NostosBraceMatcherTest : BasePlatformTestCase() {
@@ -123,5 +124,89 @@ class NostosBraceMatcherTest : BasePlatformTestCase() {
 
     fun testClosingBracketAtEndOfFile() {
         doType("main() = <caret>", "[", "main() = [<caret>]")
+    }
+
+    private val openingBraces = listOf("{", "%{", "#{")
+
+    fun testClosingBraceInBlock() {
+        for (brace in openingBraces) {
+            doType("main() = {\n    m = <caret>\n}", brace, "main() = {\n    m = $brace<caret>}\n}")
+        }
+    }
+
+    fun testClosingBraceAtEndOfFile() {
+        for (brace in openingBraces) {
+            doType("m = <caret>", brace, "m = $brace<caret>}")
+        }
+    }
+
+    fun testClosingBraceInOtherBraces() {
+        for (outer in openingBraces) {
+            for (brace in openingBraces) {
+                doType("m = $outer<caret>}", brace, "m = $outer$brace<caret>}}")
+            }
+        }
+    }
+
+    fun testClosingBraceInInterpolation() {
+        for (brace in openingBraces) {
+            doType("main() = \"\${<caret>}\"", brace, "main() = \"\${$brace<caret>}}\"")
+        }
+    }
+
+    fun testOneClosingBraceAfterUnclosedDefinition() {
+        for (brace in openingBraces) {
+            doType("a() = {\n\nb() = <caret>", brace, "a() = {\n\nb() = $brace<caret>}")
+        }
+    }
+
+    fun testNoClosingBraceBeforeValue() {
+        for (brace in openingBraces) {
+            doType("main() = {\n    m = <caret>x\n}", brace, "main() = {\n    m = $brace<caret>x\n}")
+        }
+    }
+
+    fun testNoClosingBraceWhenOneIsAlreadyThere() {
+        for (brace in openingBraces) {
+            doType("main() = {\n    m = <caret>}\n}", brace, "main() = {\n    m = $brace<caret>}\n}")
+        }
+    }
+
+    fun testNoClosingBraceInStringOrComment() {
+        doType("main() = {\n    \"<caret>\"\n}", "%{", "main() = {\n    \"%{<caret>\"\n}")
+        doType("main() = {\n    # a <caret>\n}", "%{", "main() = {\n    # a %{<caret>\n}")
+    }
+
+    fun testNoClosingBraceWhenTurnedOff() {
+        val settings = CodeInsightSettings.getInstance()
+        val before = settings.AUTOINSERT_PAIR_BRACKET
+        settings.AUTOINSERT_PAIR_BRACKET = false
+        try {
+            for (brace in openingBraces) {
+                doType("m = <caret>", brace, "m = $brace<caret>")
+            }
+        } finally {
+            settings.AUTOINSERT_PAIR_BRACKET = before
+        }
+    }
+
+    fun testTypedClosingBraceReplacesTheInsertedOne() {
+        for (brace in openingBraces) {
+            doType("main() = {\n    m = <caret>\n}", "$brace}", "main() = {\n    m = $brace}<caret>\n}")
+        }
+    }
+
+    fun testBackspaceDeletesBothBraces() {
+        for (brace in openingBraces) {
+            val rest = brace.dropLast(1)
+            doType("main() = {\n    m = $brace<caret>}\n}", "\b", "main() = {\n    m = $rest<caret>\n}")
+        }
+    }
+
+    fun testBackspaceKeepsClosingBraceOfUnclosedBlock() {
+        for (brace in openingBraces) {
+            val rest = brace.dropLast(1)
+            doType("main() = {\n    m = $brace<caret>}", "\b", "main() = {\n    m = $rest<caret>}")
+        }
     }
 }

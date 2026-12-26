@@ -24,7 +24,7 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
         if (NostosLocalBindings.isIntroducedAt(element)) assignedDeclaration(element) else resolveLocal(element)
 
     /** What an assignment to [name] refers to: a variable from further out, or else the name itself. */
-    private fun assignedDeclaration(name: PsiElement): PsiElement =
+    internal fun assignedDeclaration(name: PsiElement): PsiElement =
         resolveLocal(name)?.takeIf { NostosLocalBindings.changes(name, it) } ?: name
 
     override fun isAlias(): Boolean = !isLocal() && NostosModules.isImportAlias(element, nameText)
@@ -209,9 +209,10 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
      * Look for declarations in a block that appear before the reference.
      */
     private fun findDeclBefore(block: PsiElement, ref: PsiElement): PsiElement? {
-        val refOffset = ref.textOffset
-        for (child in block.children) {
-            if (child.textOffset >= refOffset) break
+        val statements = block.children.takeWhile { it.textOffset < ref.textOffset }
+        // A `var` always declares a new variable, which hides the earlier ones.
+        val latestVar = statements.indexOfLast { declaresVar(it) && !PsiTreeUtil.isAncestor(it, ref, false) }
+        for (child in statements.drop(latestVar.coerceAtLeast(0))) {
             if (child is NostosNamedElement && child !is NostosBindingDecl && child.name == nameText) return child
             findDestructured(child)?.let { return it }
             if (NostosLocalBindings.isVisibleFrom(child, ref)) {
@@ -232,6 +233,10 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
             .filter { it.textOffset > ref.textOffset }
             .flatMap { NostosLocalBindings.functionNamesIn(it, name) }
     }
+
+    private fun declaresVar(statement: PsiElement): Boolean =
+        statement is NostosVarDecl &&
+            ((statement as? NostosNamedElement)?.name == nameText || findDestructured(statement) != null)
 
     /** A variable in the pattern of a declaration such as `var (a, b) = pair`. */
     private fun findDestructured(decl: PsiElement): PsiElement? =

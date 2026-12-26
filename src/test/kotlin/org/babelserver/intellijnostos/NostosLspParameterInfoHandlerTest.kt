@@ -135,6 +135,21 @@ class NostosLspParameterInfoHandlerTest {
     }
 
     @Test
+    fun parameterIndexIsFoundAfterAStringThatIsNotEnded() {
+        assertParameterIndex(1, "s = \"abc\nf(1, ")
+        assertParameterIndex(1, "s = 'abc\nf(1, ")
+        assertParameterIndex(1, "s = \"abc\nf(\"x, y\", ")
+        assertParameterIndex(1, "s = \"abc \${g(1, \"\nf(1, ")
+        assertEquals(1, innermostIndex("s = \"abc\nf(1, \nt = \"x\"", 14))
+    }
+
+    @Test
+    fun parameterIndexIgnoresCommasInAStringOfSeveralLines() {
+        assertParameterIndex(1, "f(\"a,\nb, c\", ")
+        assertEquals(0, innermostIndex("f(\"a,\nb, c\", 2)", 9))
+    }
+
+    @Test
     fun parameterIndexIgnoresComments() {
         assertParameterIndex(1, "f(1, # a, b)\n")
         assertParameterIndex(1, "f(1 #* a, (b *#, ")

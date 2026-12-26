@@ -42,12 +42,6 @@ class NostosLspClient(private val project: Project) : LanguageClient {
         // Nostos-lsp uses it to report executeCommand outcomes (live commits,
         // cache maintenance), so show it as a notification balloon.
         val message = params.message ?: return
-        // TODO: Remove along with persistCacheAfterCommit once nostos-lsp
-        //  persists on its own: the cache persist chained after every commit
-        //  would otherwise pop this balloon each time. The log line above
-        //  still records it, and NostosBuildCacheAction confirms the builds
-        //  the user asked for.
-        if (params.type == MessageType.Info && isBuiltCacheMessage(message)) return
         val type = when (params.type) {
             MessageType.Error -> NotificationType.ERROR
             MessageType.Warning -> NotificationType.WARNING
