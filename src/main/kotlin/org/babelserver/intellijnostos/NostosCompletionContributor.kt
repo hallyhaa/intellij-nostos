@@ -26,6 +26,7 @@ class NostosCompletionContributor : CompletionContributor() {
         ) {
             val offset = parameters.offset
             val text = parameters.originalFile.viewProvider.document?.charsSequence ?: return
+            if (NostosQuotePlace.at(text, offset).isInText) return
             var pos = offset - 1
             while (pos >= 0 && (text[pos].isLetterOrDigit() || text[pos] == '_')) pos--
             if (pos >= 0 && text[pos] == '.') return

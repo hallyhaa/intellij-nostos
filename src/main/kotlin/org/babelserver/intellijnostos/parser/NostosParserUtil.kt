@@ -116,10 +116,81 @@ class NostosParserUtil : GeneratedParserUtilBase() {
             return true
         }
 
+        // ----- Calls and indexes -----
+
         /** Succeeds if the parenthesis here belongs to an uppercase name. */
         @JvmStatic
         fun constructorCall(builder: PsiBuilder, level: Int): Boolean =
             previousToken(builder, 1).let { it == NostosTypes.TYPE_NAME || it == NostosTypes.SELF_TYPE }
+
+        /** Parses the end of a call to a constructor. Always succeeds. */
+        @JvmStatic
+        fun constructorEnd(builder: PsiBuilder, level: Int): Boolean {
+            if (previousToken(builder, 1) != NostosTypes.LPAREN && builder.lookAhead(1) == NostosTypes.RPAREN) {
+                consumeToken(builder, NostosTypes.COMMA)
+            }
+            return closeCall(builder)
+        }
+
+        /** Parses the end of a call. Always succeeds. */
+        @JvmStatic
+        fun callEnd(builder: PsiBuilder, level: Int): Boolean {
+            if (previousToken(builder, 1) != NostosTypes.LPAREN) extraComma(builder, level)
+            return closeCall(builder)
+        }
+
+        /** Parses the `)` of a call, and reports what is before it, or that it is missing. */
+        private fun closeCall(builder: PsiBuilder): Boolean {
+            val expected = when {
+                consumeToken(builder, NostosTypes.COMMA) -> "Argument expected"
+                previousToken(builder, 1) == NostosTypes.LPAREN -> "Argument or ')' expected"
+                else -> "',' or ')' expected"
+            }
+            if (!isAtEndOfUnclosed(builder)) skipArguments(builder, expected)
+            if (!consumeToken(builder, NostosTypes.RPAREN)) builder.error("')' expected")
+            return true
+        }
+
+        /** Wraps what cannot be parsed in an error element, up to the end of the call or of the line. */
+        private fun skipArguments(builder: PsiBuilder, message: String) {
+            val unexpected = builder.tokenText
+            val marker = builder.mark()
+            var parentheses = 0
+            var braces = 0
+            do {
+                when (builder.tokenType) {
+                    NostosTypes.LPAREN, NostosTypes.LBRACKET -> parentheses++
+                    NostosTypes.RPAREN, NostosTypes.RBRACKET -> parentheses--
+                    NostosTypes.LBRACE, NostosTypes.PERCENT_LBRACE, NostosTypes.HASH_LBRACE,
+                    NostosTypes.INTERPOLATION_START -> braces++
+                    NostosTypes.RBRACE, NostosTypes.INTERPOLATION_END -> braces--
+                }
+                builder.advanceLexer()
+                val isDone = builder.eof() || braces == 0 && (
+                    isFirstOnLine(builder) ||
+                        builder.tokenType == NostosTypes.RBRACE || builder.tokenType == NostosTypes.INTERPOLATION_END ||
+                        parentheses <= 0 && (builder.tokenType == NostosTypes.RPAREN || isAtEndOfUnclosed(builder))
+                    )
+            } while (!isDone)
+            marker.error("$message, got '$unexpected'")
+        }
+
+        /**
+         * Parses the [indexes] after a `[` whose `]` is missing, and reports it.
+         * Fails if something else is wrong.
+         */
+        @JvmStatic
+        fun unclosedIndex(builder: PsiBuilder, level: Int, indexes: Parser): Boolean {
+            if (!indexes.parse(builder, level)) return false
+            if (builder.tokenType == NostosTypes.RBRACKET || builder.tokenType == NostosTypes.PIPE) return false
+            if (!isAtEndOfUnclosed(builder)) return false
+            builder.error("']' expected")
+            return true
+        }
+
+        /** Whether what is missing before this token is a closing bracket: the line ends here, or the code around goes on. */
+        private fun isAtEndOfUnclosed(builder: PsiBuilder): Boolean =
+            builder.eof() || isFirstOnLine(builder) || builder.tokenType in AFTER_UNCLOSED
 
         // ----- Assignments as branches of an if -----
 
@@ -469,6 +540,12 @@ class NostosParserUtil : GeneratedParserUtilBase() {
             NostosTypes.IDENTIFIER, NostosTypes.FUNCTION_NAME, NostosTypes.TYPE_NAME, NostosTypes.SELF,
             NostosTypes.NUMBER, NostosTypes.STRING,
             NostosTypes.RPAREN, NostosTypes.RBRACKET, NostosTypes.RBRACE,
+        )
+        private val AFTER_UNCLOSED = setOf(
+            NostosTypes.RPAREN, NostosTypes.RBRACKET, NostosTypes.RBRACE, NostosTypes.INTERPOLATION_END,
+            NostosTypes.LBRACE, NostosTypes.SEMICOLON, NostosTypes.EQ, NostosTypes.ARROW, NostosTypes.FAT_ARROW,
+            NostosTypes.THEN, NostosTypes.ELSE, NostosTypes.DO, NostosTypes.END, NostosTypes.WHEN,
+            NostosTypes.CATCH, NostosTypes.FINALLY, NostosTypes.AFTER,
         )
         private val STATEMENT_SEPARATORS = setOf(NostosTypes.SEMICOLON, NostosTypes.COMMA, NostosTypes.COLON)
         private val STATEMENT_CLOSERS = setOf(NostosTypes.RBRACE, NostosTypes.END)

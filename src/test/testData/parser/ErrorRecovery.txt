@@ -20,15 +20,19 @@ Nostos File
       NostosLiteralExprImpl(NostosElementType.LITERAL_EXPR)
         PsiElement(number)('1')
   PsiWhiteSpace('\n\n')
-  NostosRefExprImpl(NostosElementType.REF_EXPR)
-    PsiElement(function name)('bad')
-  PsiErrorElement:Only declarations are allowed at the top level
-    <empty list>
-  PsiErrorElement:Unexpected '('
-    PsiElement(()('(')
+  NostosAssignExprImpl(NostosElementType.ASSIGN_EXPR)
+    NostosCallExprImpl(NostosElementType.CALL_EXPR)
+      NostosRefExprImpl(NostosElementType.REF_EXPR)
+        PsiElement(function name)('bad')
+      PsiElement(()('(')
+      PsiErrorElement:')' expected
+        <empty list>
     PsiWhiteSpace(' ')
     PsiElement(=)('=')
-    PsiWhiteSpace(' ')
+    PsiErrorElement:<expr> expected, got '@'
+      <empty list>
+  PsiWhiteSpace(' ')
+  PsiErrorElement:Unexpected '@'
     PsiElement(@)('@')
     PsiElement(@)('@')
     PsiElement(@)('@')

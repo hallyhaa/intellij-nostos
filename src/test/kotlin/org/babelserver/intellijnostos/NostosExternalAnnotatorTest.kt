@@ -94,8 +94,8 @@ class NostosExternalAnnotatorTest : BasePlatformTestCase() {
 
         val result = annotator.doAnnotate(info)
         assertEquals(1, result.size)
-        assertEquals("some error", result[0].messageText)
-        assertEquals(DiagnosticSeverity.Error, result[0].severity)
+        assertEquals("some error", result[0].diagnostic.messageText)
+        assertEquals(DiagnosticSeverity.Error, result[0].diagnostic.severity)
 
         NostosDiagnosticsCache.getInstance(project).cache.remove(info.fileUri)
     }
@@ -114,8 +114,8 @@ class NostosExternalAnnotatorTest : BasePlatformTestCase() {
 
         val result = annotator.doAnnotate(info)
         assertEquals(1, result.size)
-        assertEquals("division by zero", result[0].messageText)
-        assertEquals(DiagnosticSeverity.Warning, result[0].severity)
+        assertEquals("division by zero", result[0].diagnostic.messageText)
+        assertEquals(DiagnosticSeverity.Warning, result[0].diagnostic.severity)
 
         NostosDiagnosticsCache.getInstance(project).cache.remove(info.fileUri)
     }
@@ -134,8 +134,8 @@ class NostosExternalAnnotatorTest : BasePlatformTestCase() {
 
         val result = annotator.doAnnotate(info)
         assertEquals(2, result.size)
-        assertEquals("error 1", result[0].messageText)
-        assertEquals("error 2", result[1].messageText)
+        assertEquals("error 1", result[0].diagnostic.messageText)
+        assertEquals("error 2", result[1].diagnostic.messageText)
 
         NostosDiagnosticsCache.getInstance(project).cache.remove(info.fileUri)
     }

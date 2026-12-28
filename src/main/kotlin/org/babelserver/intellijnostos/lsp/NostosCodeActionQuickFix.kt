@@ -1,73 +1,103 @@
 package org.babelserver.intellijnostos.lsp
 
+import com.intellij.codeInsight.hint.HintManager
 import com.intellij.codeInsight.intention.IntentionAction
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
+import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionParams
+import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceEdit
+import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.eclipse.lsp4j.services.TextDocumentService
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Quick-fix attached to a Nostos diagnostic that asks nostos-lsp for
- * `textDocument/codeAction`s scoped to that diagnostic and applies the first
- * one whose inline `WorkspaceEdit` resolves. The server's headline use is
- * "Add missing import" on an unknown function/variable, but this stays generic:
- * any quick-fix the server offers for the diagnostic is applied the same way.
- *
- * The code-action roundtrip is a short blocking call made when the user
- * explicitly invokes the fix — the same convention completion and hover use.
- * It deliberately does not start in a write action: the network call runs
- * first, then [NostosWorkspaceEdits.apply] wraps the edits in its own command.
+ * A quick-fix that the server offers for a diagnostic, such as "Add missing
+ * import: use shapes.{area}". The text is the server's, and [edit] is what it
+ * describes.
  */
 class NostosCodeActionQuickFix(
-    private val fileUri: String,
-    private val diagnostic: Diagnostic,
+    private val title: String,
+    private val edit: WorkspaceEdit,
+    private val document: Document,
 ) : IntentionAction {
 
-    private val log = Logger.getInstance(NostosCodeActionQuickFix::class.java)
+    /** The positions in [edit] are those of the document as it was when the fix was offered. */
+    private val offeredAt = document.modificationStamp
 
-    override fun getText(): String = "Nostos: fix with language server"
+    override fun getText(): String = title
 
-    override fun getFamilyName(): String = "Nostos language server quick-fix"
+    override fun getFamilyName(): String = "Fix error in Nostos code"
 
     override fun isAvailable(project: Project, editor: Editor?, file: PsiFile?): Boolean =
-        NostosLspServerManager.getInstance(project).activeServer != null
+        document.modificationStamp == offeredAt
 
+    /** [NostosWorkspaceEdits.apply] wraps the edits in a command of its own. */
     override fun startInWriteAction(): Boolean = false
 
     override fun invoke(project: Project, editor: Editor?, file: PsiFile?) {
-        val server = NostosLspServerManager.getInstance(project).activeServer ?: return
-
-        val params = CodeActionParams(
-            TextDocumentIdentifier(fileUri),
-            diagnostic.range,
-            CodeActionContext(listOf(diagnostic)),
-        )
-
-        val response = try {
-            server.textDocumentService.codeAction(params)
-                .get(CODE_ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        } catch (e: Exception) {
-            log.debug("codeAction request failed", e)
-            null
-        } ?: return
-
-        // The server returns CodeAction objects (Either.right); plain Commands
-        // (Either.left) would need workspace/executeCommand, which nostos-lsp
-        // does not advertise, so we only handle inline-edit code actions.
-        for (item in response) {
-            if (!item.isRight) continue
-            val action = item.right
-            val edit = action.edit ?: continue
-            if (NostosWorkspaceEdits.apply(project, edit, action.title ?: text)) return
-        }
+        if (NostosWorkspaceEdits.apply(project, edit, title) || editor == null) return
+        HintManager.getInstance().showErrorHint(editor, "Could not change the file: $title")
     }
 
     companion object {
-        private const val CODE_ACTION_TIMEOUT_MS = 2_000L
+        private val LOG = Logger.getInstance(NostosCodeActionQuickFix::class.java)
+
+        /** The longest wait for the fixes of all diagnostics in a file. */
+        private const val TIMEOUT_MS = 1_000L
+
+        /**
+         * Asks the server for the fixes for each of the [diagnostics] in the file
+         * with this [uri]. Waits for the answers, so it must be called in the
+         * background. A diagnostic gets no fixes if the answer is late.
+         */
+        fun request(
+            server: TextDocumentService,
+            uri: String,
+            document: Document,
+            diagnostics: List<Diagnostic>,
+        ): List<List<NostosCodeActionQuickFix>> {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS)
+            val answers = diagnostics.map { diagnostic ->
+                server.codeAction(
+                    CodeActionParams(TextDocumentIdentifier(uri), diagnostic.range, CodeActionContext(listOf(diagnostic)))
+                )
+            }
+            return answers.map { answer ->
+                actionsIn(answer, deadline).mapNotNull { action ->
+                    // A command would have to be executed by the server, which has none for this.
+                    action.right?.let { fixFor(it, document) }
+                }
+            }
+        }
+
+        private fun actionsIn(
+            answer: CompletableFuture<List<Either<Command, CodeAction>>>,
+            deadline: Long,
+        ): List<Either<Command, CodeAction>> = try {
+            answer.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS).orEmpty()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            LOG.debug("interrupted while waiting for code actions", e)
+            emptyList()
+        } catch (e: Exception) {
+            LOG.debug("codeAction request failed", e)
+            emptyList()
+        }
+
+        private fun fixFor(action: CodeAction, document: Document): NostosCodeActionQuickFix? {
+            val edit = action.edit ?: return null
+            if (action.title.isNullOrBlank() || action.disabled != null) return null
+            if (edit.changes.isNullOrEmpty() && edit.documentChanges.isNullOrEmpty()) return null
+            return NostosCodeActionQuickFix(action.title, edit, document)
+        }
     }
 }

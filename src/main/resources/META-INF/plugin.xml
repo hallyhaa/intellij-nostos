@@ -102,6 +102,10 @@
             implementation="org.babelserver.intellijnostos.NostosBraceTypedHandler"/>
         <backspaceHandlerDelegate
             implementation="org.babelserver.intellijnostos.NostosBraceBackspaceHandler"/>
+        <typedHandler
+            implementation="org.babelserver.intellijnostos.NostosQuoteTypedHandler"/>
+        <backspaceHandlerDelegate
+            implementation="org.babelserver.intellijnostos.NostosQuoteBackspaceHandler"/>
         <lang.foldingBuilder
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosFoldingBuilder"/>
@@ -127,6 +131,9 @@
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosLspCompletionContributor"
             order="last"/>
+        <completion.confidence
+            language="Nostos"
+            implementationClass="org.babelserver.intellijnostos.NostosCompletionConfidence"/>
         <lang.formatter
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosFormattingModelBuilder"/>

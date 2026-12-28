@@ -68,6 +68,7 @@ class NostosLspCompletionContributor : CompletionContributor() {
                 dotPos--
             }
             if (dotPos < 0 || text[dotPos] != '.') return
+            if (NostosQuotePlace.at(text, caretOffset).isInText) return
 
             // Send LSP request at position right after dot to get all members
             val afterDot = dotPos + 1

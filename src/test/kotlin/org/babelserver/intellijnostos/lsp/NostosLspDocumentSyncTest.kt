@@ -11,6 +11,8 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.testFramework.utils.parameterInfo.MockCreateParameterInfoContext
+import org.babelserver.intellijnostos.NostosDiagnosticsCache
+import org.babelserver.intellijnostos.NostosExternalAnnotator
 import org.babelserver.intellijnostos.NostosLspParameterInfoHandler
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
@@ -126,6 +128,16 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
         assertReceived("change a.nos: one.", "completion a.nos")
     }
 
+    fun testServerIsNotAskedForCompletionInComment() {
+        project.replaceService(NostosLspServerManager::class.java, manager, testRootDisposable)
+        val file = startWithOpenFile("a.nos")
+        edit(file, "# one.")
+        myFixture.editor.caretModel.moveToOffset(6)
+        myFixture.completeBasic()
+        manager.didClose(file)
+        assertReceived("change a.nos: # one.", "close a.nos")
+    }
+
     fun testUnsentEditIsSentBeforeParameterInfoIsRequested() {
         project.replaceService(NostosLspServerManager::class.java, manager, testRootDisposable)
         val file = startWithOpenFile("a.nos")
@@ -136,6 +148,29 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
             runReadActionBlocking { NostosLspParameterInfoHandler().findElementForParameterInfo(context) }
         }
         assertReceived("change a.nos: f(", "signatureHelp a.nos")
+    }
+
+    fun testFixesAreRequestedForEachDiagnostic() {
+        project.replaceService(NostosLspServerManager::class.java, manager, testRootDisposable)
+        val file = startWithOpenFile("a.nos")
+        val uri = NostosLspUri.of(file)
+        val range = Range(Position(0, 0), Position(0, 3))
+        val diagnostics = NostosDiagnosticsCache.getInstance(project).cache
+        diagnostics[uri] = listOf(Diagnostic(range, "fixable"), Diagnostic(range, "other"))
+        try {
+            val annotator = NostosExternalAnnotator()
+            val info = annotator.collectInformation(myFixture.file, myFixture.editor, false)!!
+            val problems = ApplicationManager.getApplication()
+                .executeOnPooledThread<List<NostosExternalAnnotator.Problem>> { annotator.doAnnotate(info) }
+            waitFor("fixes") { problems.isDone }
+            assertReceived("codeAction a.nos: fixable", "codeAction a.nos: other")
+            assertEquals(
+                listOf("fixable" to listOf("Fix it"), "other" to emptyList()),
+                problems.get().map { (diagnostic, fixes) -> diagnostic.messageText to fixes.map { it.text } },
+            )
+        } finally {
+            diagnostics.remove(uri)
+        }
     }
 
     /** Opens a file containing "one" at [path] and starts the server, which is then told about it. */
@@ -200,6 +235,16 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
         override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp> {
             received += "signatureHelp ${relative(params.textDocument.uri)}"
             return CompletableFuture.completedFuture(SignatureHelp(emptyList(), 0, 0))
+        }
+
+        override fun codeAction(params: CodeActionParams): CompletableFuture<List<Either<Command, CodeAction>>> {
+            val message = params.context.diagnostics.single().messageText
+            received += "codeAction ${relative(params.textDocument.uri)}: $message"
+            if (message != "fixable") return CompletableFuture.completedFuture(emptyList())
+            val action = CodeAction("Fix it").apply {
+                edit = WorkspaceEdit(mapOf(params.textDocument.uri to listOf(TextEdit(params.range, "two"))))
+            }
+            return CompletableFuture.completedFuture(listOf(Either.forRight(action)))
         }
 
         override fun didClose(params: DidCloseTextDocumentParams) {

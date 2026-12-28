@@ -1,6 +1,8 @@
 package org.babelserver.intellijnostos
 
+import com.intellij.codeInsight.completion.CompletionConfidenceEP
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ThreeState
 
 class NostosCompletionTest : BasePlatformTestCase() {
 
@@ -45,6 +47,62 @@ class NostosCompletionTest : BasePlatformTestCase() {
         myFixture.completeBasic()
         // After inserting "mvar", a space should follow
         myFixture.checkResult("mvar ")
+    }
+
+    // ==================== Comments and strings ====================
+
+    private val inText = listOf(
+        "# A position.<caret>",
+        "# A position.<caret>\nx = 1",
+        "x = 1 # A position f<caret>",
+        "#* A position.<caret> *#",
+        "#* A\nposition.<caret>\n*#",
+        "x = \"Found it.<caret>\"",
+        "x = 'Found it.<caret>'",
+        "x = \"\nFound\nf<caret>\n\"",
+        "x = \"\${y} f<caret>\"",
+    )
+
+    private val inCode = listOf(
+        "x = y.<caret>",
+        "x = f<caret>",
+        "x = \"a\".<caret>",
+        "x = \"\${y.<caret>}\"",
+        "x = \"\${f<caret>} a\"",
+        "# A position.\nf<caret>",
+        "# A position.\n    <caret>\n",
+        "#* A position *# f<caret>",
+    )
+
+    private fun skipsAutoPopup(text: String): Boolean {
+        val file = myFixture.configureByText("test.nos", text)
+        val offset = myFixture.caretOffset
+        val element = file.findElementAt(maxOf(0, offset - 1))!!
+        return CompletionConfidenceEP.forLanguage(NostosLanguage)
+            .map { it.shouldSkipAutopopup(myFixture.editor, element, file, offset) }
+            .firstOrNull { it != ThreeState.UNSURE } == ThreeState.YES
+    }
+
+    fun testListDoesNotOpenByItselfInCommentsAndStrings() {
+        for (text in inText) assertTrue(text, skipsAutoPopup(text))
+    }
+
+    fun testListOpensByItselfInCode() {
+        for (text in inCode) assertFalse(text, skipsAutoPopup(text))
+    }
+
+    fun testNoKeywordsInCommentsAndStrings() {
+        for (text in listOf("# A <caret>", "#* A <caret> *#", "x = \"A <caret>\"", "x = \"\${y} <caret>\"")) {
+            myFixture.configureByText("test.nos", text)
+            myFixture.completeBasic()
+            assertDoesntContain(myFixture.lookupElementStrings.orEmpty(), "for", "if", "match")
+        }
+    }
+
+    fun testKeywordsInInterpolation() {
+        myFixture.configureByText("test.nos", "x = \"A \${<caret>}\"")
+        myFixture.completeBasic()
+        assertContainsElements(myFixture.lookupElementStrings.orEmpty(), "if", "match")
     }
 
     // ==================== Symbol Completion ====================

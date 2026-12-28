@@ -329,7 +329,7 @@ power_expr        ::= expr <<sameLine>> '**' expr
 
 prefix_expr ::= ('-' | '!' | NOT | '~' !('-' | '!' | NOT)) [&sign <<noBreak>>] expr
 
-private postfix_group ::= dot_expr | call_expr | index_expr | type_applied_call_expr | try_operator_expr
+private postfix_group ::= dot_expr | call_expr | index_expr | type_applied_call_expr | unclosed_index_expr | try_operator_expr
 
 dot_expr   ::= expr '.' <<noBreak>> (any_ident | <<tupleIndex>>)
 call_expr  ::= expr <<sameLine>> call_args
@@ -338,10 +338,13 @@ private index_list ::= index_arg (<<noBreak>> ',' index_arg)*
 private index_arg ::= expr
 // f[Type](x), for the types that do not also read as an index expression
 type_applied_call_expr ::= expr <<sameLine>> '[' <<noBreak>> [<<oneLine type_ref_list>>] <<noBreak>> ']' <<sameLine>> call_args {elementType=call_expr}
+// Tried last, since what follows the bracket may be a type or a list of its own.
+unclosed_index_expr ::= expr <<sameLine>> '[' <<unclosedIndex index_list>> {elementType=index_expr}
 try_operator_expr ::= expr <<sameLine>> '?'
 
-// Only a constructor may have a comma after its last argument.
-private call_args ::= <<constructorCall>> '(' [arg_list ','?] ')' | '(' [arg_list <<extraComma>>] ')'
+// Only a constructor may have a comma after its last argument. The last rule
+// parses the ')', and keeps the call when it is missing.
+private call_args ::= <<constructorCall>> '(' [arg_list] <<constructorEnd>> | '(' [arg_list] <<callEnd>>
 arg_list ::= arg (',' arg)*
 private arg ::= named_arg | expr
 named_arg ::= ident <<noBreak>> (':' argument_type <<noBreak>> '=' expr | ':' expr [<<typeExpected>> '=' expr] | '=' expr)

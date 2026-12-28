@@ -17,7 +17,11 @@ import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import java.util.concurrent.ConcurrentHashMap
 
-class NostosExternalAnnotator : ExternalAnnotator<NostosExternalAnnotator.Info, List<Diagnostic>>() {
+class NostosExternalAnnotator :
+    ExternalAnnotator<NostosExternalAnnotator.Info, List<NostosExternalAnnotator.Problem>>() {
+
+    /** A diagnostic from the server, and the fixes that the server offers for it. */
+    data class Problem(val diagnostic: Diagnostic, val fixes: List<NostosCodeActionQuickFix>)
 
     data class Info(
         val filePath: String,
@@ -42,25 +46,21 @@ class NostosExternalAnnotator : ExternalAnnotator<NostosExternalAnnotator.Info, 
         return Info(virtualFile.path, uri, editor.document, file.project, diagnosticsKey)
     }
 
-    private fun hasFixableCodeAction(diag: Diagnostic): Boolean {
-        // The server offers an "Add missing import" code action for unknown
-        // function/variable diagnostics. Gate the quick-fix on that message
-        // shape so we don't attach a (request-issuing) fix to every diagnostic.
-        val msg = diag.messageText?.lowercase() ?: return false
-        return ("unknown function" in msg || "unknown variable" in msg)
-    }
-
-    override fun doAnnotate(info: Info): List<Diagnostic> {
+    override fun doAnnotate(info: Info): List<Problem> {
         val manager = NostosLspServerManager.getInstance(info.project)
         manager.startIfNeeded()
-        return NostosDiagnosticsCache.getInstance(info.project).cache[info.fileUri] ?: emptyList()
+        val diagnostics = NostosDiagnosticsCache.getInstance(info.project).cache[info.fileUri].orEmpty()
+        val server = manager.activeServer
+        if (server == null || diagnostics.isEmpty()) return diagnostics.map { Problem(it, emptyList()) }
+        val fixes = NostosCodeActionQuickFix.request(
+            server.textDocumentService, info.fileUri, info.document, diagnostics,
+        )
+        return diagnostics.zip(fixes, ::Problem)
     }
 
-    override fun apply(file: PsiFile, diagnostics: List<Diagnostic>, holder: AnnotationHolder) {
+    override fun apply(file: PsiFile, problems: List<Problem>, holder: AnnotationHolder) {
         val document = file.viewProvider.document ?: return
-        // Compute the file URI once rather than per fixable diagnostic.
-        val uri by lazy(LazyThreadSafetyMode.NONE) { NostosLspUri.of(file.virtualFile) }
-        for (diag in diagnostics) {
+        for ((diag, fixes) in problems) {
             val startOffset = lspPositionToOffset(document, diag.range.start.line, diag.range.start.character)
             val endOffset = lspPositionToOffset(document, diag.range.end.line, diag.range.end.character)
             if (startOffset < 0 || endOffset < 0) continue
@@ -80,9 +80,7 @@ class NostosExternalAnnotator : ExternalAnnotator<NostosExternalAnnotator.Info, 
             }
 
             val builder = holder.newAnnotation(severity, diag.messageText ?: continue).range(range)
-            if (hasFixableCodeAction(diag)) {
-                builder.withFix(NostosCodeActionQuickFix(uri, diag))
-            }
+            fixes.forEach { builder.withFix(it) }
             builder.create()
         }
     }
