@@ -230,7 +230,10 @@ declared_field ::= [PRIVATE <<noBreak>>] ident <<noBreak>> ':' <<oneLineType>> {
 
 trait_decl ::= modifier? TRAIT <<noBreak>> type_ident [<<noBreak>> ':' [<<noBreak>> trait_bound_list]] fn_signature* [END] {pin='TRAIT'}
 trait_bound_list ::= type_ident (<<noBreak>> ',' <<noBreak>> type_ident)*
-fn_signature ::= method_name <<noBreak>> params [return_type] [<<noBreak>> '=' value]
+// Unlike the type parameters of a function, these must be in uppercase.
+signature_type_params ::= '[' <<noBreak>> [signature_type_param (<<noBreak>> ',' <<noBreak>> signature_type_param)*] <<extraComma>> <<noBreak>> ']' {elementType=type_params}
+private signature_type_param ::= type_ident [<<noBreak>> ':' <<noBreak>> trait_bounds]
+fn_signature ::= method_name <<noBreak>> [signature_type_params <<noBreak>>] params [return_type] [<<noBreak>> '=' value]
 private method_name ::= ident | '==' | '!=' | '<' | '>' | '<=' | '>=' | '+' | '-' | '*' | '/' | '%' | '**' | '++' | '|>'
 
 impl_decl ::= modifier? <<oneLine concrete_type>> <<noBreak>> ':' <<noBreak>> type_ident [<<noBreak>> WHEN <<noBreak>> type_constraint_list] impl_method* [END]
@@ -309,8 +312,7 @@ private control_flow_group ::= if_expr
                              | quote_expr
 
 // Lambda: x => expr, (x, y: Int) => expr, () => expr
-// The Nostos lexer ignores a backslash, so \x => expr is the same as x => expr.
-lambda_expr ::= '\'? lambda_head <<noBreak>> '=>' expr
+lambda_expr ::= lambda_head <<noBreak>> '=>' expr
 private lambda_head ::= ('(' <<noBreak>> lambda_param_list? <<noBreak>> ')' | lambda_param) [<<sameLine>> '->' <<sameLine>> <<oneLineType>>]
 lambda_param_list ::= typed_lambda_param (<<noBreak>> ',' <<noBreak>> typed_lambda_param)* <<extraComma>> {elementType=param_list}
 typed_lambda_param ::= <<oneLinePattern>> [<<noBreak>> ':' <<oneLineType>>] {elementType=param}

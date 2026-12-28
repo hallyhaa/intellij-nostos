@@ -3,9 +3,7 @@ package org.babelserver.intellijnostos
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.lang.ASTNode
 import com.intellij.psi.*
-import com.intellij.util.PlatformIcons
 import org.babelserver.intellijnostos.psi.*
-import javax.swing.Icon
 
 /**
  * Reference from a TYPE_NAME token to a type, trait, reactive type, type variant
@@ -32,17 +30,10 @@ class NostosTypeReference(element: PsiElement, leaf: ASTNode, private val qualif
         return declarations.distinctBy { (name, _) -> name }
             .map { (name, declaration) ->
                 LookupElementBuilder.create(declaration, name)
-                    .withIcon(iconFor(declaration))
+                    .withIcon(declarationIcon(declaration))
                     .withTypeText(typeTextFor(declaration))
             }
             .toTypedArray()
-    }
-
-    private fun iconFor(declaration: NostosNamedElement): Icon? = when (declaration) {
-        is NostosTypeVariant -> PlatformIcons.ENUM_ICON
-        is NostosTraitDecl -> PlatformIcons.INTERFACE_ICON
-        is NostosModuleDecl -> PlatformIcons.PACKAGE_ICON
-        else -> PlatformIcons.CLASS_ICON
     }
 
     private fun typeTextFor(declaration: NostosNamedElement): String = when (declaration) {

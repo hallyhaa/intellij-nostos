@@ -6,7 +6,6 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiPolyVariantReference
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import org.babelserver.intellijnostos.lsp.canReferTo
 import org.babelserver.intellijnostos.psi.NostosBindingDecl
 import org.babelserver.intellijnostos.psi.NostosFnDecl
 import org.babelserver.intellijnostos.psi.NostosModuleDecl
@@ -293,30 +292,6 @@ class NostosModuleResolveTest : BasePlatformTestCase() {
 
     private fun filesWithUsagesOf(file: PsiFile): List<String> =
         myFixture.findUsages(areaIn(file)).map { it.element!!.containingFile.name }.sorted()
-
-    // ==================== Answers from the language server ====================
-
-    fun testServerAnswerInAModuleThatIsNotImportedIsRejected() {
-        assertFalse(canReferToAreaInB("r = ar<caret>ea(2)"))
-        assertFalse(canReferToAreaInB("use b.{Box}\nr = ar<caret>ea(2)"))
-    }
-
-    fun testServerAnswerForAMethodCallIsAccepted() = assertTrue(canReferToAreaInB("f(p) = p.ar<caret>ea()"))
-
-    fun testServerAnswerInAnotherProjectIsAccepted() {
-        myFixture.addFileToProject("lib/nostos.toml", "")
-        val lib = myFixture.addFileToProject("lib/lib.nos", "pub area(x: Int) = x\n")
-        assertTrue(canReferTo("r = ar<caret>ea(2)", areaIn(lib)))
-    }
-
-    private fun canReferToAreaInB(text: String) = canReferTo(text, areaIn(b))
-
-    private fun canReferTo(text: String, target: PsiElement): Boolean {
-        myFixture.configureByText("main.nos", text)
-        val offset = myFixture.caretOffset
-        val reference = myFixture.file.findReferenceAt(offset) as? NostosNameReference
-        return canReferTo(myFixture.file.findElementAt(offset)!!, reference, target)
-    }
 
     // ==================== Helpers ====================
 

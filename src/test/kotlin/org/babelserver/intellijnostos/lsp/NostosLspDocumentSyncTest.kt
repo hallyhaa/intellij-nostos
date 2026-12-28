@@ -39,6 +39,9 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
     /** Every document notification received, with paths relative to [root]. */
     private val received = CopyOnWriteArrayList<String>()
 
+    /** What the server answers. Two items, since a single one would be inserted straight away. */
+    private var completions = listOf(CompletionItem("first"), CompletionItem("second"))
+
     override fun setUp() {
         super.setUp()
         root = myFixture.addFileToProject("nostos.toml", "").virtualFile.parent
@@ -128,6 +131,81 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
         assertReceived("change a.nos: one.", "completion a.nos")
     }
 
+    fun testServerFillsInWhatThePluginDoesNotKnow() {
+        val offered = complete(
+            "main(value) = {\n    val\n}\n", "    val",
+            function("value", "Int"), function("valid", "a -> Bool"), keyword("valve"),
+        )
+        assertContainsElements(offered, "valid")
+        assertEquals("Known to both", 1, offered.count { it == "value" })
+        assertDoesntContain(offered, "valve")
+    }
+
+    fun testNamesThatCannotBeImportedAreLeftOut() {
+        myFixture.addFileToProject("helpers.nos", "pub helpOne() = 1\nhelpPrivate() = 2\n")
+        val offered = complete(
+            "use helpers.{helpOne}\nuse stdlib.json.{helpParse}\nuse stdlib.pool.*\nmain() = {\n    help\n}\n", "    help",
+            function("helpOne", "Int (helpers.helpOne/)"),
+            function("helpPrivate", "Int (helpers.helpPrivate/)"),
+            function("helpParse", "String -> (Int, Int) (stdlib.json.helpParse/_)"),
+            function("helpConn", "((Int) -> a) -> b (stdlib.pool.helpConn/_)"),
+            function("helpRandom", "Int (Random.helpRandom)"),
+            function("helpTuple", "Int -> (Int, Int)"),
+        )
+        assertSameElements(offered, "helpOne", "helpParse", "helpConn", "helpTuple")
+    }
+
+    fun testTypesAndConstructorsInTheProjectComeFromThePlugin() {
+        myFixture.addFileToProject("helpers.nos", "pub type T = HelpMade | HelpOther\npub type S = HelpRound | HelpFlat\n")
+        val offered = complete(
+            "use helpers.{HelpRound}\ntype Own = HelpOwn | Other\nmain() = {\n    Help\n}\n", "    Help",
+            type("HelpType", "helpers.HelpType"),
+            type("HelpBuiltIn", "HelpBuiltIn"),
+            constructor("HelpMade", "T"),
+            constructor("HelpRound", "S"),
+            constructor("HelpOwn", "Own"),
+            constructor("HelpSome", "Option"),
+        )
+        assertSameElements(
+            offered, "HelpBuiltIn", "HelpRound", "HelpOwn", "HelpSome", "HelpMade", "HelpOther", "HelpFlat",
+        )
+    }
+
+    fun testFunctionInTheStandardLibraryIsImported() {
+        complete(
+            "main() = {\n    help\n}\n", "    help",
+            function("helpParse", "String -> Json (stdlib.json.helpParse/_)"),
+            function("helpRandom", "Int (Random.helpRandom)"),
+        )
+        myFixture.checkResult("use stdlib.json.{helpParse}\n\nmain() = {\n    helpParse\n}\n")
+    }
+
+    fun testOnlyTypesAreOfferedWhereATypeIsExpected() {
+        val offered = complete(
+            "main(x: Help) = 1\n", "x: Help",
+            function("Helper", "Int"), type("HelpType", "HelpType"), type("HelpOther", "stdlib.json.HelpOther"),
+            constructor("HelpSome", "Option"),
+        )
+        assertSameElements(offered, "HelpType", "HelpOther")
+    }
+
+    /** The server takes everything after a dot on the line for members of what stands before it. */
+    fun testServerIsNotAskedForANameAfterADotEarlierOnTheLine() {
+        val offered = complete(
+            "main(value) = {\n    a.b(val\n}\n", "    a.b(val", function("valid", "Int"), function("valued", "Int"),
+        )
+        assertDoesntContain(offered, "valid", "valued")
+        assertEquals(emptyList<String>(), received.filter { it.startsWith("completion") })
+    }
+
+    fun testMembersAreOfferedAfterADot() {
+        val offered = complete(
+            "main(value) = {\n    value.val\n}\n", "    value.val",
+            function("valid", "Int (Helpers.valid)"), function("valued", "Int (Helpers.valued)"),
+        )
+        assertSameElements(offered, "valid", "valued")
+    }
+
     fun testServerIsNotAskedForCompletionInComment() {
         project.replaceService(NostosLspServerManager::class.java, manager, testRootDisposable)
         val file = startWithOpenFile("a.nos")
@@ -172,6 +250,27 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
             diagnostics.remove(uri)
         }
     }
+
+    /** What completion offers right after [before] in a file with [text], when the server answers with [items]. */
+    private fun complete(text: String, before: String, vararg items: CompletionItem): List<String> {
+        project.replaceService(NostosLspServerManager::class.java, manager, testRootDisposable)
+        completions = items.toList()
+        val file = startWithOpenFile("a.nos")
+        edit(file, text)
+        myFixture.editor.caretModel.moveToOffset(text.indexOf(before) + before.length)
+        return myFixture.completeBasic()?.map { it.lookupString }.orEmpty()
+    }
+
+    private fun item(name: String, kind: CompletionItemKind, detail: String) = CompletionItem(name).apply {
+        this.kind = kind
+        this.detail = detail
+    }
+
+    private fun function(name: String, detail: String) = item(name, CompletionItemKind.Function, detail)
+    private fun type(name: String, detail: String) = item(name, CompletionItemKind.Class, detail)
+    private fun constructor(name: String, type: String) =
+        item(name, CompletionItemKind.EnumMember, "constructor of $type")
+    private fun keyword(name: String) = item(name, CompletionItemKind.Keyword, "keyword")
 
     /** Opens a file containing "one" at [path] and starts the server, which is then told about it. */
     private fun startWithOpenFile(path: String): VirtualFile {
@@ -226,10 +325,7 @@ class NostosLspDocumentSyncTest : BasePlatformTestCase() {
             params: CompletionParams,
         ): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {
             received += "completion ${relative(params.textDocument.uri)}"
-            // Two items, since a single one would be inserted straight away.
-            return CompletableFuture.completedFuture(
-                Either.forLeft(listOf(CompletionItem("first"), CompletionItem("second")))
-            )
+            return CompletableFuture.completedFuture(Either.forLeft(completions))
         }
 
         override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp> {

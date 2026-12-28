@@ -141,3 +141,30 @@ main() = "a${"b${c}d" ++ f("${ {e} }")}g"
 main() = "a${"b${c + }d"}e"
 ### invalid interpolation without an end
 main() = "${#{1, 2} b"
+### valid type parameters on a method in a trait
+trait Mapper
+    mapIt[B](self, f: (Int) -> B) -> [B]
+    pair[A, B](self, a: A, b: B) -> (A, B)
+    none[](self) -> Int
+end
+### valid bounds on the type parameters of a method with a default body
+trait Extended
+    combo[T: Base + Show](self, other: T) -> Int = other.base()
+end
+### invalid lowercase type parameter on a method in a trait
+trait Mapper
+    mapIt[b](self) -> Int
+end
+### invalid trailing comma after the type parameters of a method in a trait
+trait Mapper
+    mapIt[A, B,](self) -> Int
+end
+### invalid line break before the type parameters of a method in a trait
+trait Mapper
+    mapIt
+    [B](self) -> Int
+end
+### invalid backslash before a lambda
+main() = \x => x + 1
+### invalid backslash before a lambda as an argument
+main() = [1, 2].map(\x => x + 1)

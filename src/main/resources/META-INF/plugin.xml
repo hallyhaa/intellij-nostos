@@ -130,7 +130,7 @@
         <completion.contributor
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosLspCompletionContributor"
-            order="last"/>
+            order="first"/>
         <completion.confidence
             language="Nostos"
             implementationClass="org.babelserver.intellijnostos.NostosCompletionConfidence"/>

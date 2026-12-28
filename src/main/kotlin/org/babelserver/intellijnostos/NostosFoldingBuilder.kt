@@ -38,6 +38,9 @@ class NostosFoldingBuilder : FoldingBuilderEx(), DumbAware {
             type == NostosTypes.LIST_EXPR || type == NostosTypes.LIST_PATTERN -> {
                 foldBracketNode(node, document, descriptors, NostosTypes.LBRACKET, NostosTypes.RBRACKET, "[...]")
             }
+            type == NostosTypes.TYPE_DECL || type == NostosTypes.REACTIVE_DECL -> {
+                foldVariants(node, document, descriptors)
+            }
             type == NostosTypes.MODULE_DECL -> {
                 foldEndDelimited(node, document, descriptors)
             }
@@ -101,6 +104,21 @@ class NostosFoldingBuilder : FoldingBuilderEx(), DumbAware {
         if (isMultiLineRange(range, document)) {
             descriptors.add(FoldingDescriptor(node, range, null, placeholder))
         }
+    }
+
+    /** Folds the variants of a type if any of them starts below the line with the name of the type. */
+    private fun foldVariants(
+        node: ASTNode,
+        document: Document,
+        descriptors: MutableList<FoldingDescriptor>
+    ) {
+        val name = findChildToken(node, NostosTypes.TYPE_NAME) ?: return
+        val body = findChildToken(node, NostosTypes.TYPE_BODY) ?: return
+        val lastVariant = body.getChildren(null).lastOrNull { it.elementType == NostosTypes.TYPE_VARIANT } ?: return
+        val firstLine = document.getLineNumber(name.startOffset)
+        if (document.getLineNumber(lastVariant.startOffset) == firstLine) return
+        val range = TextRange(document.getLineEndOffset(firstLine), lastVariant.textRange.endOffset)
+        descriptors.add(FoldingDescriptor(node, range, null, " ..."))
     }
 
     private fun foldEndDelimited(

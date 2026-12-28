@@ -91,9 +91,6 @@ class NostosMemberReference(private val expr: NostosDotExpr, leaf: ASTNode, priv
         return NostosModules.resolveQualified(expr, qualifier, nameText)
     }
 
-    /** Whether the name is looked up in a module, and not in a value. */
-    fun isInModule(): Boolean = !startsWithLocalName() && NostosModules.resolveModule(expr, qualifier) != null
-
     private fun startsWithLocalName(): Boolean {
         var head: NostosExpr = expr
         while (head is NostosDotExpr) head = head.expr

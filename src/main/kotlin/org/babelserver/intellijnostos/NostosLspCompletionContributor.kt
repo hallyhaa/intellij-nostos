@@ -2,23 +2,35 @@ package org.babelserver.intellijnostos
 
 import com.intellij.codeInsight.completion.*
 import com.intellij.codeInsight.completion.PrioritizedLookupElement
+import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.editor.Document
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.util.TextRange
 import com.intellij.patterns.PlatformPatterns
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.PlatformIcons
 import com.intellij.util.ProcessingContext
 import org.babelserver.intellijnostos.lsp.NostosLspServerManager
 import org.babelserver.intellijnostos.lsp.NostosLspUri
+import org.babelserver.intellijnostos.lsp.isNostosReplFile
+import org.babelserver.intellijnostos.psi.NostosGenericType
+import org.babelserver.intellijnostos.psi.NostosSimpleType
+import org.babelserver.intellijnostos.psi.NostosUseDecl
+import org.babelserver.intellijnostos.psi.NostosVarPattern
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.util.concurrent.TimeUnit
 import javax.swing.Icon
 
 /**
- * Completion contributor that delegates to the nostos-lsp server.
- * Provides context-aware completions including dot-expression member access.
+ * Completion from nostos-lsp. After a dot it gives the members of a value or a
+ * module. Elsewhere it adds what the plugin's own completion leaves out: the
+ * functions in the standard library, and names that must be imported first. It
+ * therefore runs before the others.
  */
 class NostosLspCompletionContributor : CompletionContributor() {
 
@@ -50,71 +62,145 @@ class NostosLspCompletionContributor : CompletionContributor() {
             context: ProcessingContext,
             result: CompletionResultSet
         ) {
-            val project = parameters.position.project
-
-            val server = project.getServiceIfCreated(NostosLspServerManager::class.java)
-                ?.activeServer ?: return
-
-            val file = parameters.originalFile.virtualFile ?: return
-            if (org.babelserver.intellijnostos.lsp.isNostosReplFile(file)) return
-            val document = parameters.originalFile.viewProvider.document ?: return
-
-            // Only trigger LSP completion after a dot (member access)
-            // Scan back past any identifier chars the user already typed to find the dot
-            val caretOffset = parameters.offset.coerceAtMost(document.textLength)
+            val file = parameters.originalFile
+            val document = file.viewProvider.document ?: return
             val text = document.charsSequence
-            var dotPos = caretOffset - 1
-            while (dotPos >= 0 && (text[dotPos].isLetterOrDigit() || text[dotPos] == '_')) {
-                dotPos--
+            val caret = parameters.offset.coerceAtMost(document.textLength)
+            if (NostosQuotePlace.at(text, caret).isInText) return
+
+            var wordStart = caret
+            while (wordStart > 0 && (text[wordStart - 1].isLetterOrDigit() || text[wordStart - 1] == '_')) wordStart--
+            val prefixed = result.withPrefixMatcher(
+                result.prefixMatcher.cloneWithPrefix(text.substring(wordStart, caret))
+            )
+            if (wordStart > 0 && text[wordStart - 1] == '.') {
+                // Asked right after the dot, the server gives all members.
+                addMembers(processCompletionItems(request(file, document, wordStart)), prefixed)
+                return
             }
-            if (dotPos < 0 || text[dotPos] != '.') return
-            if (NostosQuotePlace.at(text, caretOffset).isInText) return
 
-            // Send LSP request at position right after dot to get all members
-            val afterDot = dotPos + 1
-            val line = document.getLineNumber(afterDot)
-            val character = afterDot - document.getLineStartOffset(line)
-            val prefix = text.substring(afterDot, caretOffset)
-            val uri = NostosLspUri.of(file)
+            // The plugin knows local names and what is imported within the project.
+            val offered = mutableSetOf<String>()
+            result.runRemainingContributors(parameters) {
+                offered.add(it.lookupElement.lookupString)
+                result.passResult(it)
+            }
+            val position = parameters.position
+            // Not in an import, nor where a new name is given
+            if (PsiTreeUtil.getParentOfType(position, NostosUseDecl::class.java, NostosVarPattern::class.java) != null) return
+            val typesOnly =
+                PsiTreeUtil.getParentOfType(position, NostosSimpleType::class.java, NostosGenericType::class.java) != null
+            val visible = NostosModules.visibleDeclarations(position).mapTo(HashSet()) { it.first }
 
-            try {
+            for ((module, declaration) in NostosModules.exportsOfOtherFiles(position, typesOnly)) {
+                val name = declaration.name ?: continue
+                if (name in offered || name in visible) continue
+                val element = LookupElementBuilder.create(declaration, name)
+                    .withIcon(declarationIcon(declaration))
+                prefixed.addElement(imported(element, module, name))
+            }
+
+            // The server takes everything after a dot on the line for members of what stands before it.
+            val lineStart = document.getLineStartOffset(document.getLineNumber(caret))
+            if (text.subSequence(lineStart, wordStart).contains('.')) return
+            val items = request(file, document, caret)
+            // A full answer leaves out names that a longer prefix would bring in.
+            if (items.size >= SERVER_LIMIT) result.restartCompletionOnAnyPrefixChange()
+            for (item in processCompletionItems(items)) {
+                if (item.label in offered || typesOnly && item.kind != CompletionItemKind.Class) continue
+                fillIn(item, position, visible)?.let(prefixed::addElement)
+            }
+        }
+
+        /**
+         * A suggestion for [item], or null if its name cannot be used at [position].
+         * The server suggests everything it knows, also what is private. It also
+         * suggests keywords, but some of them do not exist in Nostos, and the plugin
+         * has its own.
+         */
+        private fun fillIn(item: CompletionItem, position: PsiElement, visible: Set<String>): LookupElement? {
+            val module = when (item.kind) {
+                CompletionItemKind.Keyword -> return null
+                CompletionItemKind.EnumMember -> {
+                    if (item.label !in visible && NostosModules.hasVariant(position.project, item.label)) return null
+                    emptyList()
+                }
+                CompletionItemKind.Class -> moduleOf(item.detail.orEmpty())
+                else -> moduleOf(QUALIFIED_NAME.find(item.detail.orEmpty())?.groupValues?.get(1).orEmpty())
+            }
+            val element = lookupElement(item)
+            return when {
+                module.isEmpty() || NostosModules.isImportedFromOutside(position, module, item.label) ->
+                    PrioritizedLookupElement.withPriority(element, FILL_IN_PRIORITY)
+                module.first() == NostosModules.STDLIB -> imported(element, module, item.label)
+                else -> null
+            }
+        }
+
+        private fun moduleOf(qualifiedName: String) = qualifiedName.split('.').dropLast(1)
+
+        /** [element] as a suggestion that also imports [name] from [module]. */
+        private fun imported(element: LookupElementBuilder, module: List<String>, name: String): LookupElement =
+            PrioritizedLookupElement.withPriority(
+                element.withTailText(" (${module.joinToString(".")})", true)
+                    .withInsertHandler(NostosImportInsertHandler(module, name)),
+                IMPORT_PRIORITY,
+            )
+
+        private fun addMembers(items: List<CompletionItem>, result: CompletionResultSet) {
+            for ((index, item) in items.withIndex()) {
+                val priority = (items.size - index).toDouble()
+                result.addElement(PrioritizedLookupElement.withPriority(lookupElement(item), priority))
+            }
+        }
+
+        private fun lookupElement(item: CompletionItem) =
+            LookupElementBuilder.create(plainInsertText(item))
+                .withLookupString(item.filterText ?: item.label)
+                .withPresentableText(item.label)
+                .withTypeText(item.detail)
+                .withIcon(lspKindToIcon(item.kind))
+
+        /** What the server answers at [offset], or nothing if it is not running or fails. */
+        private fun request(file: PsiFile, document: Document, offset: Int): List<CompletionItem> {
+            val server = file.project.getServiceIfCreated(NostosLspServerManager::class.java)
+                ?.activeServer ?: return emptyList()
+            val virtualFile = file.virtualFile ?: return emptyList()
+            if (isNostosReplFile(virtualFile)) return emptyList()
+            val line = document.getLineNumber(offset)
+            val position = Position(line, offset - document.getLineStartOffset(line))
+            return try {
                 val response = server.textDocumentService
-                    .completion(CompletionParams(TextDocumentIdentifier(uri), Position(line, character)))
+                    .completion(CompletionParams(TextDocumentIdentifier(NostosLspUri.of(virtualFile)), position))
                     .get(COMPLETION_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-
-                val items: List<CompletionItem> = when {
+                when {
                     response == null -> emptyList()
                     response.isRight -> response.right?.items ?: emptyList()
-                    response.isLeft -> response.left ?: emptyList()
-                    else -> emptyList()
-                }
-
-                if (items.isEmpty()) return
-
-                val lspResult = result.withPrefixMatcher(result.prefixMatcher.cloneWithPrefix(prefix))
-                val sorted = processCompletionItems(items)
-                for ((index, item) in sorted.withIndex()) {
-                    val insertText = plainInsertText(item)
-                    val lookupString = item.filterText ?: item.label
-                    val element = LookupElementBuilder.create(insertText)
-                        .withLookupString(lookupString)
-                        .withPresentableText(item.label)
-                        .withTypeText(item.detail)
-                        .withIcon(lspKindToIcon(item.kind))
-                    val priority = (sorted.size - index).toDouble()
-                    lspResult.addElement(PrioritizedLookupElement.withPriority(element, priority))
+                    else -> response.left ?: emptyList()
                 }
             } catch (e: ProcessCanceledException) {
                 throw e
             } catch (e: Exception) {
                 log.debug("LSP completion request failed", e)
+                emptyList()
             }
         }
-
     }
 
     companion object {
         private const val COMPLETION_TIMEOUT_MS = 1_500L
+
+        /** The most items that nostos-lsp gives for a name without a dot in front. */
+        private const val SERVER_LIMIT = 200
+
+        /** Below the names that the plugin finds itself. */
+        private const val FILL_IN_PRIORITY = -1.0
+
+        /** Last, since these also add an import. */
+        private const val IMPORT_PRIORITY = -2.0
+
+        /** The full name at the end of the description of a function, as in `Int -> Int (shapes.area/Int)`. */
+        private val QUALIFIED_NAME = Regex("""\((\w+(?:\.\w+)+)(?:/.*)?\)$""")
 
         internal fun processCompletionItems(items: List<CompletionItem>): List<CompletionItem> =
             items

@@ -208,13 +208,13 @@ class NostosCompletionTest : BasePlatformTestCase() {
         assertContainsElements(texts, "helper", "helpFormat")
     }
 
-    fun testCompletionLeavesOutNamesThatAreNotImported() {
+    fun testCompletionLeavesOutPrivateNames() {
         myFixture.addFileToProject("helpers.nos", "pub helpOne() = 1\npub helpTwo() = 2\nhelpPrivate() = 3\n")
         myFixture.addFileToProject("others.nos", "pub helpOther() = 1\n")
         myFixture.configureByText("main.nos", "use helpers.*\nresult = help<caret>")
         val texts = myFixture.completeBasic().map { it.lookupString }
-        assertContainsElements(texts, "helpOne", "helpTwo")
-        assertDoesntContain(texts, "helpPrivate", "helpOther")
+        assertContainsElements(texts, "helpOne", "helpTwo", "helpOther")
+        assertDoesntContain(texts, "helpPrivate")
     }
 
     fun testCompletionUsesAliases() {
@@ -225,12 +225,11 @@ class NostosCompletionTest : BasePlatformTestCase() {
         assertDoesntContain(texts, "helper")
     }
 
-    fun testTypeCompletionLeavesOutTypesThatAreNotImported() {
-        myFixture.addFileToProject("types.nos", "pub type ShapeA = Int\npub type ShapeB = Int\npub type ShapeC = Int\n")
+    fun testTypeCompletionIncludesOnlyTypes() {
+        myFixture.addFileToProject("types.nos", "pub type ShapeA = Int\npub type ShapeB = Int\npub type ShapeC = Int\npub shapeUp() = 1\n")
         myFixture.configureByText("main.nos", "use types.{ShapeA, ShapeB}\ndraw(s: Shape<caret>) = 0")
         val texts = myFixture.completeBasic().map { it.lookupString }
-        assertContainsElements(texts, "ShapeA", "ShapeB")
-        assertDoesntContain(texts, "ShapeC")
+        assertSameElements(texts, "ShapeA", "ShapeB", "ShapeC")
     }
 
     fun testQualifiedTypeCompletion() {
@@ -252,5 +251,66 @@ class NostosCompletionTest : BasePlatformTestCase() {
         assertNotNull("Expected completion results", lookups)
         val texts = lookups.map { it.lookupString }
         assertContainsElements(texts, "latitude", "lateral")
+    }
+
+    // ==================== Names that are not imported ====================
+
+    fun testNameIsImportedAtTheTopOfTheFile() = assertCompletes(
+        "main() = helpO<caret>",
+        "use helpers.{helpOne}\n\nmain() = helpOne<caret>",
+    )
+
+    fun testNameIsImportedBelowOtherImports() = assertCompletes(
+        "# Main\nuse stdlib.json.*\nuse stdlib.pool.*\n\nmain() = helpO<caret>",
+        "# Main\nuse stdlib.json.*\nuse stdlib.pool.*\nuse helpers.{helpOne}\n\nmain() = helpOne<caret>",
+    )
+
+    fun testNameIsAddedToAnImportFromTheSameModule() = assertCompletes(
+        "use helpers.{helpTwo as two}\nmain() = helpO<caret>",
+        "use helpers.{helpTwo as two, helpOne}\nmain() = helpOne<caret>",
+    )
+
+    fun testNameIsAddedAfterATrailingComma() = assertCompletes(
+        "use helpers.{\n    helpTwo,\n}\nmain() = helpO<caret>",
+        "use helpers.{\n    helpTwo, helpOne\n}\nmain() = helpOne<caret>",
+    )
+
+    fun testNameIsImportedFromAFileInASubdirectory() {
+        myFixture.addFileToProject("shapes/circle.nos", "pub circumference(r: Int) = r\n")
+        assertCompletes(
+            "main() = circum<caret>",
+            "use shapes.circle.{circumference}\n\nmain() = circumference<caret>",
+        )
+    }
+
+    fun testConstructorIsImported() = assertCompletes(
+        "main() = HelpM<caret>",
+        "use helpers.{HelpMade}\n\nmain() = HelpMade<caret>",
+    )
+
+    fun testNameThatIsVisibleIsNotOfferedFromAnotherModule() {
+        myFixture.addFileToProject("helpers.nos", HELPERS)
+        myFixture.configureByText("main.nos", "helpOne() = 0\nmain(helpTwo) = help<caret>")
+        val texts = myFixture.completeBasic().map { it.lookupString }
+        assertEquals(1, texts.count { it == "helpOne" })
+        assertEquals(1, texts.count { it == "helpTwo" })
+    }
+
+    fun testNothingIsOfferedInAnImport() = assertCompletes("use other.{helpO<caret>}", "use other.{helpO<caret>}")
+
+    fun testNothingIsOfferedForANewName() = assertCompletes("main(helpO<caret>) = 1", "main(helpO<caret>) = 1")
+
+    fun testNothingIsImportedForAMember() =
+        assertCompletes("main() = helpers.x(1).helpO<caret>", "main() = helpers.x(1).helpO<caret>")
+
+    private fun assertCompletes(before: String, after: String) {
+        myFixture.addFileToProject("helpers.nos", HELPERS)
+        myFixture.configureByText("main.nos", before)
+        myFixture.completeBasic()
+        myFixture.checkResult(after)
+    }
+
+    private companion object {
+        const val HELPERS = "pub helpOne() = 1\npub helpTwo() = 2\nhelpPrivate() = 3\npub type T = HelpMade | HelpOther\n"
     }
 }

@@ -37,7 +37,7 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
             if (!seen.add(name)) return
             result.add(
                 LookupElementBuilder.create(named, name)
-                    .withIcon(iconFor(named))
+                    .withIcon(declarationIcon(named))
                     .withTypeText(typeTextFor(named))
             )
         }
@@ -117,17 +117,6 @@ class NostosReference(element: PsiElement, leaf: ASTNode) : NostosNameReference(
         if (pattern == null) return
         for (vp in PsiTreeUtil.findChildrenOfType(pattern, NostosVarPattern::class.java)) {
             (vp as? NostosNamedElement)?.let(add)
-        }
-    }
-
-    private fun iconFor(element: NostosNamedElement): javax.swing.Icon? {
-        return when (element.node.elementType) {
-            NostosTypes.FN_DECL, NostosTypes.TEMPLATE_DECL -> PlatformIcons.FUNCTION_ICON
-            NostosTypes.EXTERN_DECL -> PlatformIcons.FUNCTION_ICON
-            NostosTypes.VAR_DECL, NostosTypes.MVAR_DECL, NostosTypes.BINDING_DECL, NostosTypes.PARAM -> PlatformIcons.VARIABLE_ICON
-            NostosTypes.CONST_DECL -> PlatformIcons.FIELD_ICON
-            NostosTypes.MODULE_DECL -> PlatformIcons.PACKAGE_ICON
-            else -> null
         }
     }
 

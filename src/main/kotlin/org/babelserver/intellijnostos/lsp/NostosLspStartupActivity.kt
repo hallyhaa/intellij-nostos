@@ -1,9 +1,11 @@
 package org.babelserver.intellijnostos.lsp
 
-import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
+import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayHintsPassFactory
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.platform.ide.progress.withBackgroundProgress
@@ -28,11 +30,11 @@ class NostosLspStartupActivity : ProjectActivity {
 
         // Coalesces daemon restarts. While the server compiles a project on
         // open it publishes diagnostics one file at a time, and a full
-        // DaemonCodeAnalyzer.restart() per notification thrashes the annotator,
+        // restart of the daemon per notification thrashes the annotator,
         // semantic-token and inlay passes for the open editors. A trailing
         // debounce collapses each burst into a single restart once diagnostics
-        // settle. SWING_THREAD runs the request on the EDT, where restart()
-        // expects to be called; the alarm is parented to the project-scoped
+        // settle. SWING_THREAD runs the request on the EDT, where the
+        // restart must happen; the alarm is parented to the project-scoped
         // server manager so it is disposed with the project.
         val restartAlarm = Alarm(Alarm.ThreadToUse.SWING_THREAD, manager)
 
@@ -45,10 +47,10 @@ class NostosLspStartupActivity : ProjectActivity {
             // declarative inlay pass pick up what the LSP just published. The
             // diagnostics arrived without an editor edit, so a per-file restart
             // would be gated out by the unchanged document mod-stamp; a
-            // whole-daemon restart() ignores those per-file stamps.
+            // whole-daemon restart ignores those per-file stamps.
             restartAlarm.cancelAllRequests()
             restartAlarm.addRequest(
-                { DaemonCodeAnalyzer.getInstance(project).restart("Nostos LSP published diagnostics") },
+                { refreshAfterDiagnostics(project) },
                 RESTART_DEBOUNCE_MS,
             )
         }
@@ -119,4 +121,16 @@ class NostosLspStartupActivity : ProjectActivity {
          */
         private const val RESTART_DEBOUNCE_MS = 200
     }
+}
+
+/**
+ * Runs the daemon again for the open Nostos files. The platform skips the inlay
+ * hints of an editor as long as no PSI has changed since it last computed them,
+ * and the server has no hints to give until it has compiled the project. So the
+ * hints must be scheduled explicitly, which also restarts the whole daemon.
+ */
+internal fun refreshAfterDiagnostics(project: Project) {
+    FileEditorManager.getInstance(project).allEditors
+        .filter { it is TextEditor && it.file?.fileType == NostosFileType }
+        .forEach { DeclarativeInlayHintsPassFactory.scheduleRecompute((it as TextEditor).editor, project) }
 }

@@ -7,6 +7,7 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.SyntaxTraverser
 import com.intellij.psi.tree.TokenSet
 import com.intellij.psi.util.PsiTreeUtil
 import org.babelserver.intellijnostos.lsp.NostosProjectRoot
@@ -137,12 +138,38 @@ internal object NostosModules {
                 ?.let { findMembers(it, path.last(), typesOnly = false) }
                 .orEmpty()
 
-    /** Whether [file] has a `use` declaration that imports from [target]. */
-    fun importsFrom(file: PsiFile, target: PsiFile): Boolean =
-        PsiTreeUtil.findChildrenOfType(file, NostosUseDecl::class.java).any { use ->
-            parseImports(use).any { import ->
-                findModule(use, import.module)?.containingFile == target ||
-                    import.name != null && findModule(use, import.module + import.name)?.containingFile == target
+    /**
+     * Whether [name] in [module] is imported at [from] under its own name. This
+     * is for modules outside the project, whose declarations have no PSI here.
+     */
+    fun isImportedFromOutside(from: PsiElement, module: List<String>, name: String): Boolean =
+        enclosingModules(from).any { scope ->
+            importsIn(scope).any {
+                it.module == module && it.alias == null && (it.name == null || it.name == name) &&
+                    findModule(scope, module) == null
+            }
+        }
+
+    /** Whether a file in the project declares a variant called [name]. */
+    fun hasVariant(project: Project, name: String): Boolean =
+        NostosResolveSupport.moduleFiles(project).values.any { file ->
+            PsiTreeUtil.findChildrenOfType(file, NostosTypeVariant::class.java)
+                .any { (it as NostosNamedElement).name == name }
+        }
+
+    /** What the other files in the project of [from] export, with the module each declaration is in. */
+    fun exportsOfOtherFiles(from: PsiElement, typesOnly: Boolean): List<Pair<List<String>, NostosNamedElement>> {
+        val own = moduleIdOf(from.containingFile) ?: return emptyList()
+        return NostosResolveSupport.moduleFiles(from.project)
+            .filterKeys { it.root == own.root && it.path != own.path }
+            .flatMap { (id, file) -> declarationsIn(file, typesOnly).filter(::isPublic).map { id.path to it } }
+    }
+
+    /** Whether anything in [file] refers to another file, so that it cannot be compiled alone. */
+    fun usesOtherFiles(file: PsiFile): Boolean =
+        SyntaxTraverser.psiTraverser(file).any { element ->
+            element.references.filterIsInstance<NostosNameReference>().any { reference ->
+                reference.multiResolve(false).any { it.element?.containingFile != file }
             }
         }
 

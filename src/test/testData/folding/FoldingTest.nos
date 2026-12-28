@@ -70,3 +70,17 @@ type Shape = Dot | Circle <fold text='{...}'>{ radius: Float,
 module Helpers<fold text='...end'>
     double(n: Int) -> Int = n * 2
 end</fold>
+
+type Colour =<fold text=' ...'>
+    | Red
+    | Green
+    | Blue</fold>
+
+type Figure = Point<fold text=' ...'>
+    | Square { side: Int }</fold>
+
+type Short = Up | Down
+
+reactive Signal =<fold text=' ...'>
+    On
+    | Off</fold>

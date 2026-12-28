@@ -8,16 +8,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
-import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
-import com.intellij.psi.util.PsiTreeUtil
 import org.babelserver.intellijnostos.NostosFileType
-import org.babelserver.intellijnostos.NostosMemberReference
-import org.babelserver.intellijnostos.NostosModules
 import org.babelserver.intellijnostos.NostosNameReference
-import org.babelserver.intellijnostos.psi.NostosDotExpr
-import org.babelserver.intellijnostos.psi.NostosImplDecl
-import org.babelserver.intellijnostos.psi.NostosTraitDecl
 import org.eclipse.lsp4j.DefinitionParams
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.LocationLink
@@ -33,9 +26,6 @@ import java.util.concurrent.TimeUnit
  * does not resolve, ask nostos-lsp's textDocument/definition instead. This
  * covers what the PSI lookup cannot: the standard library, definitions in
  * `[extensions]` dependencies outside the project, and method calls.
- *
- * The server may answer with any declaration that has the right name, so an
- * answer in the project is only used if the name can refer to it.
  *
  * When the PSI reference resolves, this handler steps aside (returns null), so
  * the existing offline-capable navigation is untouched.
@@ -78,7 +68,6 @@ class NostosLspGotoDeclarationHandler : GotoDeclarationHandler {
 
         val targets = definitionLocations(response)
             .mapNotNull { psiElementAtLocation(project, it) }
-            .filter { canReferTo(sourceElement, reference, it) }
         return if (targets.isEmpty()) null else targets.toTypedArray()
     }
 
@@ -99,33 +88,6 @@ internal fun definitionLocations(response: Either<List<Location>, List<LocationL
         val uri = link.targetUri ?: return@mapNotNull null
         Location(uri, link.targetSelectionRange ?: link.targetRange ?: Range())
     }
-}
-
-/**
- * Whether the name at [source] can refer to [target], given that its
- * [reference], if it has one, does not resolve.
- */
-internal fun canReferTo(source: PsiElement, reference: NostosNameReference?, target: PsiElement): Boolean {
-    val file = source.containingFile
-    val targetFile = target as? PsiFile ?: target.containingFile ?: return true
-    val targetModule = NostosModules.moduleIdOf(targetFile)
-    // Names from other projects and from the standard library need no import that the PSI can see.
-    if (targetModule == null || targetModule.root != NostosModules.moduleIdOf(file)?.root) return true
-    if (targetModule.path.first() == NostosModules.STDLIB) return true
-
-    // Fields and methods belong to the type of a value, which only the server knows.
-    val isMemberOfValue = if (reference != null) {
-        reference is NostosMemberReference && !reference.isInModule()
-    } else {
-        source.parent is NostosDotExpr
-    }
-    if (isMemberOfValue) return true
-
-    // Trait methods can be called as functions, but are not declared directly in a module.
-    val isMethod =
-        PsiTreeUtil.getParentOfType(target, NostosImplDecl::class.java, NostosTraitDecl::class.java) != null
-    if (reference != null && !isMethod) return false
-    return targetFile == file || NostosModules.importsFrom(file, targetFile)
 }
 
 /** The PSI element at an LSP [location], or null when it cannot be mapped. */

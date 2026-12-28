@@ -10,8 +10,13 @@ import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.notification.NotificationAction
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.options.ShowSettingsUtil
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.psi.PsiManager
 import com.intellij.util.execution.ParametersListUtil
+import org.babelserver.intellijnostos.NostosModules
 import org.babelserver.intellijnostos.settings.NostosAppSettings
 import org.babelserver.intellijnostos.settings.NostosSettingsConfigurable
 import java.io.File
@@ -55,7 +60,7 @@ class NostosRunProfileState(
             val projectDir = config.workingDirectory.ifBlank { config.project.basePath ?: "." }
             GeneralCommandLine(nostos, projectDir, "--bin", config.binName)
         } else {
-            GeneralCommandLine(nostos, NostosBinDiscovery.scriptTarget(File(config.scriptPath)).path)
+            GeneralCommandLine(listOf(nostos) + scriptArguments())
         }
 
         if (config.arguments.isNotBlank()) {
@@ -70,6 +75,28 @@ class NostosRunProfileState(
             .createColoredProcessHandler(commandLine)
         ProcessTerminatedListener.attach(processHandler)
         return processHandler
+    }
+
+    /**
+     * What to pass to nostos in order to run the script. Given a file, nostos
+     * compiles only that. So a file that uses others is run as a module in its
+     * project instead.
+     */
+    internal fun scriptArguments(): List<String> {
+        val script = File(config.scriptPath)
+        val target = NostosBinDiscovery.scriptTarget(script)
+        if (target != script) return listOf(target.path)
+        // Resolving names takes a while, and this may be the EDT.
+        val module = ProgressManager.getInstance().runProcessWithProgressSynchronously<NostosModules.ModuleId?, Exception>(
+            { runReadActionBlocking { moduleThatUsesOthers(script) } }, "Preparing to Run ${script.name}", true, config.project,
+        ) ?: return listOf(script.path)
+        return listOf("--entry", "${module.path.joinToString(".")}.main", module.root.path)
+    }
+
+    private fun moduleThatUsesOthers(script: File): NostosModules.ModuleId? {
+        val file = LocalFileSystem.getInstance().findFileByIoFile(script) ?: return null
+        val psiFile = PsiManager.getInstance(config.project).findFile(file) ?: return null
+        return if (NostosModules.usesOtherFiles(psiFile)) NostosModules.moduleIdOf(psiFile) else null
     }
 
     /**
