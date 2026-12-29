@@ -15,6 +15,7 @@ import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.html.HtmlGenerator
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import java.util.concurrent.TimeUnit
 
@@ -97,7 +98,9 @@ class NostosLspDocumentationProvider : AbstractDocumentationProvider() {
     private fun markdownToHtml(md: String): String {
         return try {
             val flavour = GFMFlavourDescriptor()
-            val tree = MarkdownParser(flavour).buildMarkdownTreeFromString(md)
+            val text: CharSequence = md
+            val tree = MarkdownParser(flavour, true, CancellationToken.NonCancellable)
+                .buildMarkdownTreeFromString(text)
             HtmlGenerator(md, tree, flavour).generateHtml()
         } catch (e: Exception) {
             log.debug("markdown render failed, falling back to escaped text", e)
