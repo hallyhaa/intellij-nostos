@@ -14,6 +14,7 @@ import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.InputValidator
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.refactoring.rename.RenameHandler
@@ -26,6 +27,7 @@ import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.RenameParams
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceEdit
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.Either3
 import org.eclipse.lsp4j.services.LanguageServer
 import java.util.concurrent.TimeUnit
@@ -106,9 +108,8 @@ class NostosLspRenameHandler : RenameHandler {
     }
 
     /**
-     * Runs on the EDT after [prepareRename] returns: resolves the rename range,
-     * asks the user for the new name, and launches the [rename] request in the
-     * background.
+     * Runs on the EDT after [prepareRename] returns: resolves the rename range
+     * and hands over to [askAndRename].
      */
     private fun promptAndRename(
         project: Project,
@@ -125,12 +126,31 @@ class NostosLspRenameHandler : RenameHandler {
             return
         }
 
+        askAndRename(project, editor, uri, position, server, placeholder, placeholder, null)
+    }
+
+    /**
+     * Asks for the new name and sends the [rename] request. When the server
+     * declines the name, the dialog comes back with the server's reason and the
+     * attempted name, so the user can adjust it or cancel.
+     */
+    private fun askAndRename(
+        project: Project,
+        editor: Editor,
+        uri: String,
+        position: Position,
+        server: LanguageServer,
+        placeholder: String,
+        initialName: String,
+        refusal: String?,
+    ) {
+        val prompt = "Rename '${StringUtil.escapeXmlEntities(placeholder)}' to:"
         val newName = Messages.showInputDialog(
             project,
-            "Rename '$placeholder' to:",
+            refusal?.let { "${StringUtil.escapeXmlEntities(it)}\n\n$prompt" } ?: prompt,
             "Rename",
-            null,
-            placeholder,
+            if (refusal != null) Messages.getWarningIcon() else null,
+            initialName,
             IdentifierValidator(),
         ) ?: return
         if (newName == placeholder) return
@@ -142,6 +162,8 @@ class NostosLspRenameHandler : RenameHandler {
         ) {
             override fun run(indicator: ProgressIndicator) {
                 indicator.isIndeterminate = true
+                var serverRefused = false
+                var serverReason: String? = null
                 val edit = try {
                     server.textDocumentService
                         .rename(RenameParams(TextDocumentIdentifier(uri), position, newName))
@@ -149,10 +171,26 @@ class NostosLspRenameHandler : RenameHandler {
                 } catch (e: ProcessCanceledException) {
                     throw e
                 } catch (e: Exception) {
-                    log.warn("rename request failed", e)
+                    // A response error is the server declining the rename (name
+                    // clash, keyword, …), so its message is what the user needs.
+                    val responseError = (e.cause as? ResponseErrorException)?.responseError
+                    if (responseError != null) {
+                        serverRefused = true
+                        serverReason = responseError.message?.takeIf { it.isNotBlank() }
+                        log.debug("rename refused by server", e)
+                    } else {
+                        log.warn("rename request failed", e)
+                    }
                     null
                 }
                 ApplicationManager.getApplication().invokeLater({
+                    if (serverRefused) {
+                        askAndRename(
+                            project, editor, uri, position, server, placeholder, newName,
+                            serverReason ?: "The language server declined the name '$newName'.",
+                        )
+                        return@invokeLater
+                    }
                     if (edit == null) {
                         showError(editor, "Rename failed: language server returned no edit")
                         return@invokeLater
